@@ -1,7 +1,10 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import ActualSettings from '$lib/ActualSettings.svelte';
+	import { refreshActualTiers } from '$lib/actual';
+	import { previewBudget } from '$lib/actual-client';
 	import LedgerRow from '$lib/LedgerRow.svelte';
 	import { calculateStatement } from '$lib/calculation';
 	import { newStatement, parseHouseholdState } from '$lib/household';
@@ -24,6 +27,12 @@
 	let loadError = $state('');
 	let formError = $state('');
 	let saveStatus = $state<'idle' | 'saving' | 'saved' | 'error'>('idle');
+	let changingStatus = $state(false);
+	let refreshing = $state(false);
+	let actualError = $state('');
+	let saveError = $state('');
+	let refreshNumber = 0;
+	let saving = Promise.resolve();
 	let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 	let view = $derived<View>(
@@ -48,6 +57,50 @@
 	let activePeople = $derived(household?.persons.filter((person) => person.active) ?? []);
 	let locked = $derived(activeStatement?.status === 'final');
 	let billingHref = $derived(activeStatement ? statementHref(activeStatement) : '/');
+
+	let linked = $derived(activeStatement?.tiers.filter((tier) => tier.actual) ?? []);
+	let pending = $derived(linked.some((tier) => !tier.actual?.fetchedAt));
+
+	$effect(() => {
+		const statement = activeStatement;
+		const isDraft = statement?.status === 'draft';
+		untrack(() => {
+			refreshNumber++;
+			actualError = '';
+			refreshing = false;
+			if (isDraft && statement.tiers.some((tier) => tier.actual)) void refreshDraft();
+		});
+	});
+
+	async function refreshDraft() {
+		const statement = activeStatement;
+		if (!statement || locked || changingStatus) return;
+		const number = ++refreshNumber;
+		const original = statement.tiers;
+		refreshing = true;
+		actualError = '';
+		try {
+			const tiers = await refreshActualTiers(statement, previewBudget);
+			if (number !== refreshNumber || activeStatement !== statement || locked) return;
+			// A tier may have been changed or reordered during the download.
+			if (original !== statement.tiers) return void refreshDraft();
+			const changed = tiers.some((tier, i) => tier.actual && (
+				!original[i].actual?.fetchedAt ||
+				original[i].goals[0].amount !== tier.goals[0].amount ||
+				original[i].actual?.budgetName !== tier.actual.budgetName
+			));
+			if (changed) {
+				statement.tiers = tiers;
+				touchStatement();
+			}
+		} catch (error) {
+			if (number === refreshNumber) {
+				actualError = error instanceof Error ? error.message : 'Abruf fehlgeschlagen.';
+			}
+		} finally {
+			if (number === refreshNumber) refreshing = false;
+		}
+	}
 
 	onMount(() => {
 		void loadState();
@@ -80,21 +133,31 @@
 		if (!household) return;
 		saveStatus = 'saving';
 		if (saveTimer) clearTimeout(saveTimer);
-		saveTimer = setTimeout(() => void saveNow(), 450);
+		saveTimer = setTimeout(() => {
+			saving = saving.then(() => saveNow());
+		}, 450);
+	}
+
+	async function writeHousehold(state: HouseholdState, query = '') {
+		const response = await fetch('/api/state' + query, {
+			method: 'PUT',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(state)
+		});
+		const result = await response.json();
+		if (!response.ok) throw new Error(result.error || 'Speichern fehlgeschlagen.');
+		return result;
 	}
 
 	async function saveNow() {
 		if (!household) return;
 		try {
-			const response = await fetch('/api/state', {
-				method: 'PUT',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(household)
-			});
-			if (!response.ok) throw new Error();
+			await writeHousehold(household);
 			saveStatus = 'saved';
-		} catch {
+			saveError = '';
+		} catch (error) {
 			saveStatus = 'error';
+			saveError = error instanceof Error ? error.message : 'Speichern fehlgeschlagen.';
 		}
 	}
 
@@ -181,18 +244,32 @@
 		touchStatement();
 	}
 
-	function toggleFinalStatus() {
-		if (!activeStatement) return;
-		if (
-			activeStatement.status === 'final' &&
-			!confirm('Soll die abgeschlossene Abrechnung wieder bearbeitbar werden?')
-		) {
-			return;
+	async function toggleFinalStatus() {
+		if (!activeStatement || !household || changingStatus || refreshing) return;
+		if (locked && !confirm('Soll die abgeschlossene Abrechnung wieder bearbeitbar werden?')) return;
+		const query = `?${locked ? 'reopen' : 'close'}=${encodeURIComponent(activeStatement.id)}`;
+		changingStatus = true;
+		saveError = '';
+		const unsaved = saveStatus !== 'saved';
+		if (saveTimer) clearTimeout(saveTimer);
+		try {
+			await saving;
+			// Persist edits first so a failed refresh cannot lose an unsaved draft.
+			if (unsaved) {
+				await writeHousehold(household);
+				saveStatus = 'saved';
+			}
+			const result = await writeHousehold(household, query);
+			household = result.state;
+			editingKey = null;
+			addMode = null;
+			saveStatus = 'saved';
+		} catch (error) {
+			if (saveStatus === 'saving') saveStatus = 'error';
+			saveError = error instanceof Error ? error.message : 'Speichern fehlgeschlagen.';
+		} finally {
+			changingStatus = false;
 		}
-		activeStatement.status = activeStatement.status === 'draft' ? 'final' : 'draft';
-		editingKey = null;
-		addMode = null;
-		touchStatement();
 	}
 
 	function deleteDraftStatement() {
@@ -326,8 +403,12 @@
 		if (!file || !confirm('Die aktuelle Datenbank durch diese Sicherung ersetzen?')) return;
 		try {
 			const imported = parseHouseholdState(JSON.parse(await file.text()));
+			if (saveTimer) clearTimeout(saveTimer);
+			await saving;
+			await writeHousehold(imported, '?restore=1');
 			household = imported;
-			await saveNow();
+			saveStatus = 'saved';
+			saveError = '';
 			const latestStatement = [...imported.statements].sort((a, b) =>
 				b.month.localeCompare(a.month)
 			)[0];
@@ -358,7 +439,7 @@
 	/>
 </svelte:head>
 
-<header class="topbar">
+<header class="topbar" inert={changingStatus}>
 	<a class="brand" href={billingHref} onclick={prepareNavigation}>
 		<span class="brand-mark" aria-hidden="true"></span>
 		<span>Monatsabrechnung</span>
@@ -380,7 +461,7 @@
 	</nav>
 	<div class="top-actions">
 		{#if view === 'billing' && activeStatement}
-			<button class="print-button" type="button" onclick={() => window.print()}>Druckansicht</button>
+			<button class="print-button" type="button" disabled={pending} onclick={() => window.print()}>Druckansicht</button>
 		{/if}
 		{#if page.data.authMode === 'oidc' && page.data.user}
 			<span class="auth-user" title={page.data.user.displayName}>
@@ -405,7 +486,7 @@
 	</main>
 {:else if view === 'billing' && activeStatement && result}
 	<main>
-		<article class="sheet billing-sheet">
+		<article class="sheet billing-sheet" inert={changingStatus}>
 			<header class="sheet-heading">
 				<div>
 					<p class="eyebrow">Monatliche Verteilung</p>
@@ -421,6 +502,27 @@
 				</label>
 			</header>
 
+			{#if linked.length && !locked}
+				<div class="actual-refresh">
+					<div role="status">
+						<strong>Actual Budget</strong>
+						{#if changingStatus}
+							Die Zielbeträge werden abgerufen und festgeschrieben …
+						{:else if refreshing}
+							Die Zielbeträge werden aktualisiert …
+						{:else if pending}
+							Zielbeträge fehlen. Die Verteilung ist noch nicht verfügbar.
+						{:else if actualError}
+							Aktualisierung fehlgeschlagen. Die zuletzt geladenen Beträge bleiben erhalten.
+						{:else}
+							Beim Abschließen werden die Beträge erneut abgerufen und festgeschrieben.
+						{/if}
+						{#if actualError}<p class="form-error">{actualError}</p>{/if}
+					</div>
+					<button class="button secondary" type="button" disabled={refreshing} onclick={refreshDraft}>Actual aktualisieren</button>
+				</div>
+			{/if}
+
 			<section class="summary-strip" aria-label="Übersicht">
 				<div>
 					<span>Gesamteinkommen</span>
@@ -428,10 +530,13 @@
 				</div>
 				<div>
 					<span>Feste Zielbeträge</span>
-					<strong>{formatMoney(result.fixedTargetTotal)}</strong>
+					<strong>{pending ? '–' : formatMoney(result.fixedTargetTotal)}</strong>
 				</div>
-				<div class:negative={result.shortfall > 0}>
-					{#if result.shortfall > 0}
+				<div class:negative={!pending && result.shortfall > 0}>
+					{#if pending}
+						<span>Restbetrag</span>
+						<strong>–</strong>
+					{:else if result.shortfall > 0}
 						<span>Offene Zielbeträge</span>
 						<strong>{formatMoney(result.shortfall)}</strong>
 					{:else if result.tiers.at(-1)?.target === null}
@@ -524,77 +629,82 @@
 				</div>
 
 				<aside>
-					<section class="section">
-						<div class="section-title">
-							<h2>03 — Verteilung</h2>
-							<span>Tatsächliche Beträge</span>
-						</div>
-						<div class="calculation">
-							<div><span></span><span>Gemeinsame Ziele</span><strong>{formatMoney(result.communityTotal)}</strong></div>
-							<div><span>+</span><span>Persönliche Ziele</span><strong>{formatMoney(result.distributedTotal - result.communityTotal)}</strong></div>
-							<div class="calculation-result"><span>=</span><span>Verteilt</span><strong>{formatMoney(result.distributedTotal)}</strong></div>
-						</div>
-						{#if result.shortfall > 0}
-							<p class="warning-note">
-								Für die festen Ziele fehlen {formatMoney(result.shortfall)}. Das gesamte Einkommen ist verteilt.
-							</p>
-						{:else if result.unallocated > 0}
-							<p class="rounding-note">
-								{formatMoney(result.unallocated)} bleiben ohne Zuordnung auf dem Gemeinschaftskonto.
-								{#if !locked}Eine letzte Stufe kann den gesamten Restbetrag aufnehmen.{/if}
-							</p>
-						{/if}
-					</section>
-
-					<section class="section">
-						<div class="section-title">
-							<h2>04 — Überweisungen</h2>
-							<span>Pro Person</span>
-						</div>
-						<div class="distribution">
-							<div class="result-table">
-								{#each activeStatement.personIds as personId (personId)}
-									{@const communityTransfer = result.communityTransferByPerson[personId] ?? 0}
-									<div class="person-result">
-										<div class="person-breakdown">
-											<strong>{personName(activeStatement, personId)}</strong>
-											<span>
-												{formatMoney(activeStatement.incomeByPerson[personId])} Einkommen
-											</span>
-										</div>
-										<div class="person-receives">
-											<span>Persönlich verfügbar</span>
-											<strong>{formatMoney(result.personalTotalByPerson[personId] ?? 0)}</strong>
-										</div>
-										<div class:incoming-transfer={communityTransfer < 0} class="person-transfer">
-											<span>
-												{communityTransfer >= 0
-													? 'Ans Gemeinschaftskonto überweisen'
-													: 'Vom Gemeinschaftskonto erhalten'}
-											</span>
-											<strong>{formatMoney(Math.abs(communityTransfer))}</strong>
-										</div>
-									</div>
-								{/each}
+					{#if pending}
+						<p class="rounding-note">Verteilung und Überweisungen erscheinen, sobald alle Zielbeträge für diesen Monat vorliegen.</p>
+					{:else}
+						<section class="section">
+							<div class="section-title">
+								<h2>03 — Verteilung</h2>
+								<span>Tatsächliche Beträge</span>
 							</div>
-
-							<div class="community-transfer-total">
-								<span>Auf dem Gemeinschaftskonto verbleiben</span>
-								<strong>{formatMoney(result.communityTotal + result.unallocated)}</strong>
+							<div class="calculation">
+								<div><span></span><span>Gemeinsame Ziele</span><strong>{formatMoney(result.communityTotal)}</strong></div>
+								<div><span>+</span><span>Persönliche Ziele</span><strong>{formatMoney(result.distributedTotal - result.communityTotal)}</strong></div>
+								<div class="calculation-result"><span>=</span><span>Verteilt</span><strong>{formatMoney(result.distributedTotal)}</strong></div>
 							</div>
-							{#if result.specialIncomeTotal > 0}
-								<p class="transfer-note">
-									{formatMoney(result.specialIncomeTotal)} Sondereinnahmen werden direkt auf dem Gemeinschaftskonto berücksichtigt.
+							{#if result.shortfall > 0}
+								<p class="warning-note">
+									Für die festen Ziele fehlen {formatMoney(result.shortfall)}. Das gesamte Einkommen ist verteilt.
+								</p>
+							{:else if result.unallocated > 0}
+								<p class="rounding-note">
+									{formatMoney(result.unallocated)} bleiben ohne Zuordnung auf dem Gemeinschaftskonto.
+									{#if !locked}Eine letzte Stufe kann den gesamten Restbetrag aufnehmen.{/if}
 								</p>
 							{/if}
-							{#if result.roundingToCommunity > 0}
-								<p class="transfer-note">
-									Im gemeinsamen Betrag sind {formatMoney(result.roundingToCommunity)} Rundungsrest aus der gleichmäßigen Verteilung enthalten.
-								</p>
-							{/if}
-						</div>
-					</section>
+						</section>
 
+						<section class="section">
+							<div class="section-title">
+								<h2>04 — Überweisungen</h2>
+								<span>Pro Person</span>
+							</div>
+							<div class="distribution">
+								<div class="result-table">
+									{#each activeStatement.personIds as personId (personId)}
+										{@const communityTransfer = result.communityTransferByPerson[personId] ?? 0}
+										<div class="person-result">
+											<div class="person-breakdown">
+												<strong>{personName(activeStatement, personId)}</strong>
+												<span>
+													{formatMoney(activeStatement.incomeByPerson[personId])} Einkommen
+												</span>
+											</div>
+											<div class="person-receives">
+												<span>Persönlich verfügbar</span>
+												<strong>{formatMoney(result.personalTotalByPerson[personId] ?? 0)}</strong>
+											</div>
+											<div class:incoming-transfer={communityTransfer < 0} class="person-transfer">
+												<span>
+													{communityTransfer >= 0
+														? 'Ans Gemeinschaftskonto überweisen'
+														: 'Vom Gemeinschaftskonto erhalten'}
+												</span>
+												<strong>{formatMoney(Math.abs(communityTransfer))}</strong>
+											</div>
+										</div>
+									{/each}
+								</div>
+
+								<div class="community-transfer-total">
+									<span>Auf dem Gemeinschaftskonto verbleiben</span>
+									<strong>{formatMoney(result.communityTotal + result.unallocated)}</strong>
+								</div>
+								{#if result.specialIncomeTotal > 0}
+									<p class="transfer-note">
+										{formatMoney(result.specialIncomeTotal)} Sondereinnahmen werden direkt auf dem Gemeinschaftskonto berücksichtigt.
+									</p>
+								{/if}
+								{#if result.roundingToCommunity > 0}
+									<p class="transfer-note">
+										Im gemeinsamen Betrag sind {formatMoney(result.roundingToCommunity)} Rundungsrest aus der gleichmäßigen Verteilung enthalten.
+									</p>
+								{/if}
+							</div>
+						</section>
+					{/if}
+
+					{#if saveError}<p class="warning-note" role="alert">{saveError}</p>{/if}
 					<div class="statement-actions">
 						<p>
 							{activeStatement.status === 'final' ? 'Abgeschlossen' : 'Entwurf'} ·
@@ -610,8 +720,8 @@
 									Entwurf löschen
 								</button>
 							{/if}
-							<button class="button primary" type="button" onclick={toggleFinalStatus}>
-								{activeStatement.status === 'final'
+							<button class="button primary" type="button" disabled={refreshing || changingStatus} onclick={toggleFinalStatus}>
+								{changingStatus ? 'Wird gespeichert …' : activeStatement.status === 'final'
 									? 'Wieder als Entwurf öffnen'
 									: 'Abrechnung abschließen'}
 							</button>
@@ -652,7 +762,7 @@
 					<a class="archive-row" href={statementHref(statement)} onclick={prepareNavigation}>
 						<strong>{monthLabel(statement.month)}</strong>
 						<span>{formatMoney(archiveResult.totalIncome)}</span>
-						<span>{formatMoney(archiveResult.communityTotal)}</span>
+						<span>{statement.tiers.some((tier) => tier.actual?.fetchedAt === null) ? '–' : formatMoney(archiveResult.communityTotal)}</span>
 						<span>{statement.status === 'final' ? 'Abgeschlossen' : 'Entwurf'}</span>
 					</a>
 				{/each}
@@ -723,13 +833,15 @@
 				{/if}
 			</section>
 
+			<ActualSettings />
+
 			<section class="settings-section backup-section">
 				<div class="section-title">
 					<h2>Datensicherung</h2>
 					<span>JSON-Datei</span>
 				</div>
 				<p>
-					Exportiere regelmäßig eine Sicherung. Beim Import wird der aktuelle Datenbestand vollständig ersetzt.
+					Exportiere regelmäßig eine Sicherung. Beim Import werden Personen und Abrechnungen ersetzt. Verbindungen zu Actual Budget bleiben erhalten.
 				</p>
 				<div class="backup-actions">
 					<button class="button secondary" type="button" onclick={exportBackup}>Sicherung exportieren</button>

@@ -1,3 +1,4 @@
+import { validActualSources } from './actual';
 import { exampleTiers, personRecipient, tiersForPeople } from './tiers';
 import type { HouseholdState, LineItem, Person, Statement, Tier } from './types';
 
@@ -88,7 +89,7 @@ function validStatement(statement: Statement): boolean {
 			if (!recipients.has(recipient)) return false;
 		}
 	}
-	return validAmounts(targets);
+	return validAmounts(targets) && validActualSources(statement);
 }
 
 // SQLite and JSON backups share the same migration and validation boundary.
@@ -115,12 +116,19 @@ export function parseHouseholdState(input: unknown): HouseholdState {
 export function newStatement(month: string, people: Person[], source?: Statement): Statement {
 	const now = new Date().toISOString();
 	const personIds = people.map((person) => person.id);
+	const tiers = source ? tiersForPeople(source.tiers, personIds) : exampleTiers(personIds);
+	for (const tier of tiers) {
+		if (tier.actual) {
+			tier.actual.fetchedAt = null;
+			tier.goals[0].amount = 0;
+		}
+	}
 	return {
 		id: crypto.randomUUID(),
 		month,
 		status: 'draft',
 		specialIncomes: [],
-		tiers: source ? tiersForPeople(source.tiers, personIds) : exampleTiers(personIds),
+		tiers,
 		personIds,
 		personNames: Object.fromEntries(people.map(({ id, name }) => [id, name])),
 		incomeByPerson: Object.fromEntries(

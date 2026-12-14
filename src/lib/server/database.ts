@@ -1,11 +1,11 @@
 import Database from 'better-sqlite3';
-import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { env } from '$env/dynamic/private';
 import { createDefaultState } from '$lib/default-state';
 import { parseHouseholdState } from '$lib/household';
-import type { HouseholdState } from '$lib/types';
+import type { ActualBudget, HouseholdState } from '$lib/types';
 
 export interface AuthUser {
 	subject: string;
@@ -31,6 +31,14 @@ database.exec(`
 		id INTEGER PRIMARY KEY CHECK (id = 1),
 		payload TEXT NOT NULL,
 		updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS actual_budgets (
+		server TEXT NOT NULL,
+		id TEXT NOT NULL,
+		name TEXT NOT NULL,
+		credentials BLOB NOT NULL,
+		PRIMARY KEY (server, id)
 	);
 
 	CREATE TABLE IF NOT EXISTS auth_sessions (
@@ -204,4 +212,50 @@ function hashToken(token: string): string {
 
 function epochSeconds(): number {
 	return Math.floor(Date.now() / 1000);
+}
+
+// Keep credentials out of the state payload and JSON backups. A copy of the
+// SQLite database by itself does not contain the decryption key.
+function actualKey(create = false): Buffer {
+	const path = databasePath + '.actual-key';
+	if (create && !existsSync(path)) {
+		writeFileSync(path, randomBytes(32), { flag: 'wx', mode: 0o600 });
+	}
+	return readFileSync(path);
+}
+
+export type ActualConnection = ActualBudget & { apiKey: string; password?: string };
+
+export function listBudgets(server: string): ActualBudget[] {
+	return database.prepare('SELECT id, name FROM actual_budgets WHERE server = ? ORDER BY name')
+		.all(server) as ActualBudget[];
+}
+
+export function storeBudget(server: string, connection: ActualConnection) {
+	const { id, name, apiKey, password } = connection;
+	const iv = randomBytes(12);
+	const cipher = createCipheriv('aes-256-gcm', actualKey(true), iv);
+	cipher.setAAD(Buffer.from(JSON.stringify([server, id])));
+	const data = cipher.update(JSON.stringify({ apiKey, password }), 'utf8');
+	const credentials = Buffer.concat([iv, data, cipher.final(), cipher.getAuthTag()]);
+	database.prepare(`
+		INSERT INTO actual_budgets (server, id, name, credentials) VALUES (?, ?, ?, ?)
+		ON CONFLICT (server, id) DO UPDATE SET name = excluded.name, credentials = excluded.credentials
+	`).run(server, id, name, credentials);
+}
+
+export function getBudgetConnection(server: string, id: string): ActualConnection | undefined {
+	const row = database.prepare('SELECT name, credentials FROM actual_budgets WHERE server = ? AND id = ?')
+		.get(server, id) as { name: string; credentials: Buffer } | undefined;
+	if (!row) return;
+	const data = row.credentials;
+	const cipher = createDecipheriv('aes-256-gcm', actualKey(), data.subarray(0, 12));
+	cipher.setAAD(Buffer.from(JSON.stringify([server, id])));
+	cipher.setAuthTag(data.subarray(-16));
+	const clear = Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]);
+	return { id, name: row.name, ...JSON.parse(clear.toString('utf8')) };
+}
+
+export function removeBudget(server: string, id: string) {
+	database.prepare('DELETE FROM actual_budgets WHERE server = ? AND id = ?').run(server, id);
 }

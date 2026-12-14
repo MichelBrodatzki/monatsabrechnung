@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import ActualGoal from './ActualGoal.svelte';
 	import { formatMoneyInput, parseMoney } from './money';
 	import { isRemainder, personRecipient } from './tiers';
 	import type { Goal, Statement, Tier } from './types';
@@ -22,6 +23,8 @@
 		};
 	}
 
+	let useActual = $state(untrack(() => !!tier?.actual));
+	let actualEditor = $state<ActualGoal>();
 	let label = $state(untrack(() => tier?.label ?? ''));
 	let remainder = $state(untrack(() => tier ? isRemainder(tier) : false));
 	let goals = $state(untrack(() => tier?.goals.map(draftGoal) ?? [draftGoal()]));
@@ -37,6 +40,12 @@
 			error = 'Bitte einen Namen für die Stufe eingeben.';
 			return;
 		}
+		const id = tier?.id ?? crypto.randomUUID();
+		if (useActual) {
+			const selection = actualEditor?.selection();
+			if (selection) onSave({ id, label: label.trim(), ...selection });
+			return;
+		}
 		const targets: Goal[] = [];
 		for (const goal of goals) {
 			const amount = remainder ? null : parseMoney(goal.amount);
@@ -46,77 +55,88 @@
 			}
 			targets.push({ label: goal.label.trim(), recipient: goal.recipient, amount });
 		}
-		onSave({ id: tier?.id ?? crypto.randomUUID(), label: label.trim(), goals: targets });
+		onSave({ id, label: label.trim(), goals: targets });
 	}
 </script>
 
 <form class="row-editor tier-editor" bind:this={editor} onsubmit={submit}>
 	<p class="editor-title">{tier ? 'Stufe bearbeiten' : 'Neue Stufe'}</p>
-	<div class="editor-fields single">
+	<div class="editor-fields">
 		<label>
 			<span>Name der Stufe</span>
 			<input bind:value={label} required placeholder="z. B. Gemeinsame Fixkosten" />
 		</label>
-	</div>
-	{#each goals as goal, index (goal)}
-		<div class="editor-fields goal-fields" class:remainder>
-			<label>
-				<span>Ziel (optional)</span>
-				<input bind:value={goal.label} placeholder="z. B. Miete" />
-			</label>
-			<label>
-				<span>Empfänger</span>
-				<select bind:value={goal.recipient}>
-					<option value="community">Gemeinschaftskonto</option>
-					{#each statement.personIds as id}
-						<option value={personRecipient(id)}>{statement.personNames[id]}</option>
-					{/each}
-					<option value="equal">Gleich aufteilen</option>
-					{#if remainder}
-						<option value="equalize">Persönliche Beträge angleichen</option>
-					{/if}
-				</select>
-			</label>
-			{#if !remainder}
-				<label>
-					<span>Betrag (€)</span>
-					<input class="money-input" bind:value={goal.amount} required inputmode="decimal" placeholder="0,00" />
-				</label>
-			{/if}
-			{#if goals.length > 1}
-				<button
-					type="button" class="text-danger" title="Ziel entfernen"
-					aria-label={`Ziel ${index + 1} entfernen`}
-					onclick={() => goals.splice(index, 1)}
-				>×</button>
-			{/if}
-		</div>
-	{/each}
-	{#if !remainder}
-		<button type="button" class="add-goal" onclick={() => goals.push(draftGoal())}>
-			+ Ziel hinzufügen
-		</button>
-	{/if}
-	{#if goals.length > 1}
-		<p>Bei zu wenig Einkommen erhält jedes Ziel denselben Anteil seines Zielbetrags.</p>
-	{:else if !otherRemainder}
-		<label class="remainder-choice">
-			<input
-				type="checkbox" checked={remainder}
-				onchange={(event) => {
-					remainder = event.currentTarget.checked;
-					if (!remainder && goals[0].recipient === 'equalize') goals[0].recipient = 'equal';
-				}}
-			/>
-			Als letzte Stufe den gesamten Restbetrag verwenden
+		<label>
+			<span>Quelle des Zielbetrags</span>
+			<select bind:value={useActual}>
+				<option value={false}>Manuelle Eingabe</option>
+				<option value={true}>Actual Budget</option>
+			</select>
 		</label>
+	</div>
+	{#if useActual}
+		<ActualGoal {statement} {tier} bind:this={actualEditor} />
 	{:else}
-		<p>Der Rest geht an „{otherRemainder.label}“. Diese Stufe steht davor.</p>
-	{/if}
-	{#if goals.some((goal) => goal.recipient === 'equal')}
-		<p>Der Gesamtbetrag wird gleichmäßig auf alle Personen verteilt.</p>
-	{:else if goals.some((goal) => goal.recipient === 'equalize')}
-		<p>Wer bisher weniger erhält, bekommt zuerst den Ausgleich. Danach wird der Rest gleich verteilt.</p>
+		{#each goals as goal, index (goal)}
+			<div class="editor-fields goal-fields" class:remainder>
+				<label>
+					<span>Ziel (optional)</span>
+					<input bind:value={goal.label} placeholder="z. B. Miete" />
+				</label>
+				<label>
+					<span>Empfänger</span>
+					<select bind:value={goal.recipient}>
+						<option value="community">Gemeinschaftskonto</option>
+						{#each statement.personIds as id}
+							<option value={personRecipient(id)}>{statement.personNames[id]}</option>
+						{/each}
+						<option value="equal">Gleich aufteilen</option>
+						{#if remainder}
+							<option value="equalize">Persönliche Beträge angleichen</option>
+						{/if}
+					</select>
+				</label>
+				{#if !remainder}
+					<label>
+						<span>Betrag (€)</span>
+						<input class="money-input" bind:value={goal.amount} required inputmode="decimal" placeholder="0,00" />
+					</label>
+				{/if}
+				{#if goals.length > 1}
+					<button
+						type="button" class="text-danger" title="Ziel entfernen"
+						aria-label={`Ziel ${index + 1} entfernen`}
+						onclick={() => goals.splice(index, 1)}
+					>×</button>
+				{/if}
+			</div>
+		{/each}
+		{#if !remainder}
+			<button type="button" class="add-goal" onclick={() => goals.push(draftGoal())}>
+				+ Ziel hinzufügen
+			</button>
+		{/if}
+		{#if goals.length > 1}
+			<p>Bei zu wenig Einkommen erhält jedes Ziel denselben Anteil seines Zielbetrags.</p>
+		{:else if !otherRemainder}
+			<label class="remainder-choice">
+				<input
+					type="checkbox" checked={remainder}
+					onchange={(event) => {
+						remainder = event.currentTarget.checked;
+						if (!remainder && goals[0].recipient === 'equalize') goals[0].recipient = 'equal';
+					}}
+				/>
+				Als letzte Stufe den gesamten Restbetrag verwenden
+			</label>
+		{:else}
+			<p>Der Rest geht an „{otherRemainder.label}“. Diese Stufe steht davor.</p>
+		{/if}
+		{#if goals.some((goal) => goal.recipient === 'equal')}
+			<p>Der Gesamtbetrag wird gleichmäßig auf alle Personen verteilt.</p>
+		{:else if goals.some((goal) => goal.recipient === 'equalize')}
+			<p>Wer bisher weniger erhält, bekommt zuerst den Ausgleich. Danach wird der Rest gleich verteilt.</p>
+		{/if}
 	{/if}
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
 	<div class="editor-actions">
@@ -148,6 +168,11 @@
 		line-height: 1.45;
 	}
 
+	.editor-fields > label, .editor-fields input, .editor-fields select {
+		min-width: 0;
+		color: var(--ink);
+	}
+
 	.goal-fields {
 		grid-template-columns: minmax(0, 1fr) minmax(158px, 1.25fr) minmax(88px, .7fr);
 		align-items: end;
@@ -160,11 +185,6 @@
 
 	.goal-fields.remainder {
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
-	}
-
-	.goal-fields label, .goal-fields input, .goal-fields select {
-		min-width: 0;
-		color: var(--ink);
 	}
 
 	.goal-fields button {

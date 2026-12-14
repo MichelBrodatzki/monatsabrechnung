@@ -15,6 +15,7 @@
 	} = $props();
 
 	let tiers = $derived(statement.tiers);
+	let pending = $derived(tiers.some((tier) => tier.actual?.fetchedAt === null));
 	let locked = $derived(statement.status === 'final');
 
 	function recipientName(recipient: Recipient) {
@@ -54,7 +55,8 @@
 		{#each tiers as tier, index (tier.id)}
 			{@const allocation = allocations[index]}
 			{@const target = allocation.target}
-			{@const incomplete = target !== null && allocation.funded < target}
+			{@const incomplete = !pending && target !== null && allocation.funded < target}
+			{@const amount = pending ? (tier.actual ? null : target) : allocation.funded}
 			{@const key = 'tier-' + tier.id}
 			{@const editing = !locked && editingKey === key}
 			<div class="tier" class:editing class:incomplete class:empty={incomplete && !allocation.funded}>
@@ -70,7 +72,7 @@
 					<span class="tier-info">
 						<span class="line heading">
 							<strong>{tier.label}</strong>
-							<strong class="amount">{formatMoney(allocation.funded)}</strong>
+							<strong class="amount">{amount === null ? '–' : formatMoney(amount)}</strong>
 						</span>
 						<span class="line caption">
 							<span>
@@ -82,13 +84,21 @@
 							</span>
 							{#if target === null}
 								<span class="state">Restbetrag</span>
+							{:else if pending}
+								<span class="state">{tier.actual ? 'Ausstehend' : 'Zielbetrag'}</span>
 							{:else if incomplete}
 								<span class="state">von {formatMoney(target)}</span>
 							{:else}
 								<span class="state">{target === 0 ? 'Kein Betrag' : 'Gedeckt'}</span>
 							{/if}
 						</span>
-						{#if target !== null && target > 0}
+						{#if tier.actual}
+							<span class="line goal">
+								<span>Actual · {tier.actual.budgetName} · {tier.actual.priorities.length === 1 ? 'Priorität' : 'Prioritäten'} {tier.actual.priorities.join(', ')}</span>
+								{#if locked}<span>Festgeschrieben</span>{/if}
+							</span>
+						{/if}
+						{#if !pending && target !== null && target > 0}
 							<span class="track" aria-hidden="true">
 								<span style:width={`${100 * allocation.funded / target}%`}></span>
 							</span>
@@ -98,8 +108,8 @@
 								<span class="line goal">
 									<span>{goalCaption(goal)}</span>
 									<span class="amount">
-										{formatMoney(allocation.goalAmounts[i])}
-										{#if goal.amount !== allocation.goalAmounts[i]} von {formatMoney(goal.amount ?? 0)}{/if}
+										{formatMoney(pending ? goal.amount ?? 0 : allocation.goalAmounts[i])}
+										{#if !pending && goal.amount !== allocation.goalAmounts[i]} von {formatMoney(goal.amount ?? 0)}{/if}
 									</span>
 								</span>
 							{/each}
@@ -288,7 +298,7 @@
 		.goal, .caption, .heading {
 			flex-wrap: wrap;
 		}
-		.line > :last-child {
+		.line > :last-child:not(:only-child) {
 			margin-left: auto;
 		}
 	}

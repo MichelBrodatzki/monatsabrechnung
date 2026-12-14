@@ -2,11 +2,14 @@
 
 Eine selbst hostbare SvelteKit-Webapp, die das monatliche Haushaltseinkommen nach Priorität auf gemeinsame und persönliche Ziele verteilt.
 
+100% Vibeprodukt. Habe ich gebraucht, aber keine Zeit es selbst zu machen.
+
 ## Funktionen
 
 - Personen werden zentral unter **Einstellungen** verwaltet.
 - Einkommen pro Person und frei benennbare Sondereinnahmen.
 - Frei sortierbare Stufen mit einem oder mehreren Zielen und optionaler Reststufe.
+- Optionaler Import von Zielbeträgen aus mehreren Actual-Budgets nach Automationspriorität.
 - Centgenaue Verteilung mit Anzeige der gedeckten Beträge, offenen Ziele und Überweisungen.
 - Monatsarchiv, Abschlussstatus und A4-Druckansicht.
 - SQLite-Datenbank und JSON-Sicherung.
@@ -25,6 +28,49 @@ Die App füllt jede Stufe vollständig, bevor sie die nächste beginnt. Bleiben 
 Für den Restbetrag gibt es zusätzlich die Option **Persönliche Beträge angleichen**. Damit erhalten zuerst die Personen mit den niedrigsten bisherigen Gesamtbeträgen Geld, bis alle gleichauf sind. Danach wird der Rest gleichmäßig verteilt.
 
 **Archiv → Neuen Monat anlegen** übernimmt Einkommen und Stufen aus dem neuesten Monat. Sondereinnahmen werden nicht übernommen. Änderungen im neuen Monat lassen frühere Abrechnungen unverändert.
+
+### Actual Budget verbinden
+
+Die Integration wurde mit Actual Server und `@actual-app/api` 26.12.0 getestet. Sie verwendet die monatliche Vorschau der [Budgetautomationen](https://actualbudget.org/docs/experimental/budget-automation/).
+
+1. Setze `ACTUAL_SERVER_URL=https://actual.example.org` in der Umgebung von Monatsabrechnung. Bei Docker Compose gehört der Eintrag in die `.env` neben `compose.yaml`. Starte den Dienst mit der geänderten Konfiguration neu. Der Server muss aus dem Container erreichbar sein.
+2. Erstelle in jedem Actual-Budget unter **Einstellungen → Allgemein → Sicherheit → API-Schlüssel** einen [eigenen Schlüssel](https://actualbudget.org/docs/api/#api-keys). Kopiere die **Sync-ID** aus den erweiterten Einstellungen. Verwende die Sync-ID des Budgets, nicht die lokale Datei-ID.
+3. Verbinde die Budgets in den Einstellungen oder über die unten beschriebene Umgebungsvariable. Beide Wege lassen sich kombinieren. Unter **Einstellungen → Actual Budget → Budget verbinden** gibst du Name, Sync-ID und API-Schlüssel ein. Bei Ende-zu-Ende-Verschlüsselung brauchst du auch das Verschlüsselungspasswort des Budgets. **Prüfen und speichern** testet den Zugriff.
+4. Wähle im Abrechnungsmonat **Stufe hinzufügen → Quelle des Zielbetrags → Actual Budget**. Wähle das Budget, den Empfänger und eine oder mehrere Prioritäten. Prüfe den Zielbetrag und speichere die Stufe.
+
+| Stufe | Budget | Prioritäten | Empfänger |
+| --- | --- | --- | --- |
+| 1 | Persönlich A | 0 und 1 | Person 1 |
+| 2 | Persönlich B | 0 | Person 2 |
+| 3 | Persönlich A | 2 | Person 1 |
+| 4 | Haushalt | 0 und 1 | Gemeinschaftskonto |
+
+Die Stufenreihenfolge bestimmt die Verteilung. Jede Kombination aus Budget und Priorität kann pro Monat einmal vorkommen. Maßgeblich sind die von Actual für den Monat berechneten Beträge je Automation, unabhängig vom bereits budgetierten Betrag. Die App berücksichtigt sichtbare Ausgabenkategorien. Obergrenzen wirken innerhalb ihrer Kategorie. Langfristige Ziele und Restverteilungen ohne Priorität werden nicht als eigene Beträge summiert. Für den verbleibenden Überschuss steht die manuelle Reststufe zur Verfügung. Ältere Textvorlagen müssen in Actual in Automationen umgewandelt sein.
+
+Beim Öffnen eines Entwurfs und über **Actual aktualisieren** werden die Beträge neu geladen. Ein neuer Monat übernimmt die Auswahl, berechnet aber eigene Beträge. Beim Abschließen ruft der Server alle verknüpften Budgets nochmals ab. Scheitert ein Abruf oder fehlt eine ausgewählte Priorität, bleibt die Abrechnung offen. Abgeschlossene Monate verwenden ausschließlich die gespeicherten Beträge, auch nach einem Wechsel des API-Schlüssels oder einer Trennung. Erst das ausdrückliche Wiederöffnen als Entwurf aktiviert die Aktualisierung erneut.
+
+### Schreibgeschützte Actual-Budgets
+
+Mit `ACTUAL_BUDGETS_JSON` kannst du für denselben Actual-Server mehrere Verbindungen vorgeben. Für Docker Compose trägst du das JSON-Objekt in einer Zeile in die `.env` ein.
+
+```dotenv
+ACTUAL_SERVER_URL=https://actual.example.org
+ACTUAL_BUDGETS_JSON='{"budgets":[{"name":"Haushalt","syncId":"id-1","apiKey":"key-1"},{"name":"Privat","syncId":"id-2","apiKey":"key-2","encryptionPassword":"passwort"}]}'
+```
+
+Jeder Eintrag braucht `name`, `syncId` und `apiKey` als Zeichenketten. Ergänze `encryptionPassword` nur bei verschlüsselten Budgets. Bei ungültigem JSON, fehlerhaften Einträgen oder mehrfacher Sync-ID in der Liste zeigt die App einen Konfigurationsfehler an. Nach Änderungen übernimmst du die neuen Werte mit `docker compose up -d --force-recreate`. Ohne Docker setzt du die Variablen in der Umgebung des Node-Prozesses und startest ihn neu.
+
+Die Budgets sind in allen Stufen auswählbar. Unter **Einstellungen → Actual Budget** sind die vorgegebenen Verbindungen schreibgeschützt. Bei gleicher Sync-ID hat die Umgebungsvariable Vorrang. Die gespeicherte Verbindung bleibt erhalten und ist wieder verfügbar, sobald du den Eintrag aus der Umgebungsvariable entfernst und die App neu startest.
+
+### Betrieb und Sicherung von Actual-Verbindungen
+
+Der Abruf läuft in einem eigenen Node-Prozess mit einer temporären Kopie des Budgets. Die App führt keine Budgetierungen in Actual aus. Bei einer manuellen Installation muss das Verzeichnis `actual/` neben `build/` und `node_modules/` liegen. Starte die App aus diesem Projektverzeichnis.
+
+Nutze HTTPS und schütze die App mit OIDC oder dem HTTP-Basisschutz. Alle Haushaltsmitglieder mit Zugriff können manuelle Verbindungen verwalten und Prioritätssummen abrufen.
+
+- Die Zugangsdaten aus `ACTUAL_BUDGETS_JSON` stehen im Klartext in der Serverumgebung. Schütze die `.env` und den Zugriff auf die Containerkonfiguration. Die App übernimmt diese Zugangsdaten nicht in SQLite.
+- Für manuell gespeicherte Verbindungen verschlüsselt die App API-Schlüssel und Verschlüsselungspasswörter in SQLite. Sichere die automatisch erstellte Datei `<DATABASE_PATH>.actual-key` getrennt und geschützt. Bei einem Umzug mit SQLite wird diese Datei zum Entschlüsseln benötigt.
+- JSON-Sicherungen enthalten die Zuordnungen und festgeschriebenen Beträge, aber keine Zugangsdaten. Auf einer frischen Installation lassen sich die Budgets mit derselben Sync-ID erneut verbinden.
 
 ### Bestehende Daten
 

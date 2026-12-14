@@ -26,6 +26,7 @@ export type Tier = {
 	id: string;
 	label: string;
 	goals: Goal[];
+	actual?: ActualSource;
 };
 
 export type Statement = {
@@ -66,4 +67,28 @@ export type CalculationResult = {
 	communityTransferByPerson: Record<string, number>;
 	communityTotal: number;
 	roundingToCommunity: number;
+};
+
+export type ActualBudget = {
+	id: string; // Actual Sync ID
+	name: string;
+};
+
+export type ActualSettings = {
+	serverURL: string;
+	budgets: (ActualBudget & { readOnly?: boolean })[];
+};
+
+export type ActualSource = {
+	budgetId: string;
+	budgetName: string;
+	priorities: number[];
+	fetchedAt: string | null;
+};
+
+export type ActualPreview = {
+	budget: ActualBudget;
+	month: string;
+	fetchedAt: string;
+	priorities: { priority: number; amount: number }[];
 };

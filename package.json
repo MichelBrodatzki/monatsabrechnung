@@ -25,6 +25,7 @@
 		"vitest": "^4.1.10"
 	},
 	"dependencies": {
+		"@actual-app/api": "26.12.0",
 		"better-sqlite3": "^13.0.1",
 		"openid-client": "^6.8.4"
 	}

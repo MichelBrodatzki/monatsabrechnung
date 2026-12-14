@@ -20,6 +20,7 @@ ENV DATABASE_PATH=/data/monatsabrechnung.db
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/build ./build
+COPY --from=build /app/actual/reader.mjs /app/actual/projections.mjs ./actual/
 
 RUN mkdir -p /data
 EXPOSE 3000

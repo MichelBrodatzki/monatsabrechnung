@@ -39,6 +39,7 @@ export function tiersForPeople(tiers: Tier[], personIds: string[]): Tier[] {
 	return tiers
 		.map((tier) => ({
 			...tier,
+			...(tier.actual && { actual: { ...tier.actual, priorities: [...tier.actual.priorities] } }),
 			goals: tier.goals
 				.filter(({ recipient }) => !recipient.startsWith('person:') || recipients.has(recipient))
 				.map((goal) => ({ ...goal }))

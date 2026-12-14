@@ -7,6 +7,8 @@ services:
       - "3000:3000"
     environment:
       DATABASE_PATH: /data/monatsabrechnung.db
+      ACTUAL_SERVER_URL: ${ACTUAL_SERVER_URL:-}
+      ACTUAL_BUDGETS_JSON: ${ACTUAL_BUDGETS_JSON:-}
       APP_USERNAME: ${APP_USERNAME:-}
       APP_PASSWORD: ${APP_PASSWORD:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
