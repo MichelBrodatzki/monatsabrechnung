@@ -67,11 +67,12 @@ describe('Haushaltsdaten', () => {
 		const next = newStatement('2026-08', [persons[0], { ...persons[1], id: 'new' }], source);
 		expect(next.status).toBe('draft');
 		expect(next.specialIncomes).toEqual([]);
-		expect(next.incomeByPerson).toEqual({ 'person-1': 330868, new: 0 });
+		expect(next.incomeByPerson).toEqual({ 'person-1': source.incomeByPerson['person-1'], new: 0 });
 		expect(next.tiers[1].goals).toEqual([source.tiers[1].goals[0]]);
 		expect(next.tiers.at(-1)?.goals[0].amount).toBeNull();
+		const originalAmount = source.tiers[1].goals[0].amount;
 		next.tiers[1].goals[0].amount = 0;
-		expect(source.tiers[1].goals[0].amount).toBe(18835);
+		expect(source.tiers[1].goals[0].amount).toBe(originalAmount);
 	});
 
 	it('weist unzulässige Reststufen, Beträge und Empfänger zurück', () => {
