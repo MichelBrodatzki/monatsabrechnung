@@ -4,17 +4,14 @@
 	import { page } from '$app/state';
 	import LedgerRow from '$lib/LedgerRow.svelte';
 	import { calculateStatement } from '$lib/calculation';
-	import { formatMoney, formatMoneyInput, parseMoney } from '$lib/money';
-	import type {
-		DistributionMethod,
-		HouseholdState,
-		LineItem,
-		Person,
-		Statement
-	} from '$lib/types';
+	import { newStatement, parseHouseholdState } from '$lib/household';
+	import { formatMoney, parseMoney } from '$lib/money';
+	import { tiersForPeople } from '$lib/tiers';
+	import TierList from '$lib/TierList.svelte';
+	import type { HouseholdState, LineItem, Person, Statement, Tier } from '$lib/types';
 
 	type View = 'billing' | 'archive' | 'settings';
-	type AddMode = 'special-income' | 'saving' | 'person' | 'month' | null;
+	type AddMode = 'special-income' | 'person' | 'month' | null;
 
 	let household = $state<HouseholdState | null>(null);
 	let editingKey = $state<string | null>(null);
@@ -125,36 +122,33 @@
 		);
 	}
 
-	function updatePersonAmount(personId: string, field: 'income' | 'need', amount: number) {
+	function openRow(key: string | null) {
+		editingKey = key;
+		addMode = null;
+	}
+
+	function updateIncome(personId: string, amount: number) {
 		if (!activeStatement || locked) return;
-		activeStatement.personValues[personId] ??= { income: 0, need: 0 };
-		activeStatement.personValues[personId][field] = amount;
+		activeStatement.incomeByPerson[personId] = amount;
 		touchStatement();
 	}
 
-	function updateCommunityCost(amount: number) {
+	function updateTiers(tiers: Tier[]) {
 		if (!activeStatement || locked) return;
-		activeStatement.communityCost = amount;
+		activeStatement.tiers = tiers;
 		touchStatement();
 	}
 
-	function updateLine(
-		collection: 'specialIncomes' | 'savings',
-		itemId: string,
-		label: string,
-		amount: number
-	) {
+	function updateSpecialIncome(item: LineItem, label: string, amount: number) {
 		if (!activeStatement || locked) return;
-		const item = activeStatement[collection].find((entry) => entry.id === itemId);
-		if (!item) return;
 		item.label = label;
 		item.amount = amount;
 		touchStatement();
 	}
 
-	function removeLine(collection: 'specialIncomes' | 'savings', itemId: string) {
+	function removeSpecialIncome(itemId: string) {
 		if (!activeStatement || locked) return;
-		activeStatement[collection] = activeStatement[collection].filter(
+		activeStatement.specialIncomes = activeStatement.specialIncomes.filter(
 			(item) => item.id !== itemId
 		);
 		editingKey = null;
@@ -169,7 +163,7 @@
 		formError = '';
 	}
 
-	function addLine(event: SubmitEvent, collection: 'specialIncomes' | 'savings') {
+	function addSpecialIncome(event: SubmitEvent) {
 		event.preventDefault();
 		if (!activeStatement || locked) return;
 		const amount = parseMoney(addAmount);
@@ -182,15 +176,8 @@
 			label: addLabel.trim(),
 			amount
 		};
-		activeStatement[collection].push(item);
+		activeStatement.specialIncomes.push(item);
 		addMode = null;
-		touchStatement();
-	}
-
-	function setMethod(event: Event) {
-		if (!activeStatement || locked) return;
-		activeStatement.method = (event.currentTarget as HTMLSelectElement)
-			.value as DistributionMethod;
 		touchStatement();
 	}
 
@@ -214,9 +201,6 @@
 
 		const deletedId = activeStatement.id;
 		household.statements = household.statements.filter((statement) => statement.id !== deletedId);
-		const remainingStatements = [...household.statements].sort((a, b) =>
-			b.month.localeCompare(a.month)
-		);
 		editingKey = null;
 		addMode = null;
 		scheduleSave();
@@ -265,7 +249,7 @@
 		for (const statement of household.statements.filter((entry) => entry.status === 'draft')) {
 			statement.personIds.push(id);
 			statement.personNames[id] = person.name;
-			statement.personValues[id] = { income: 0, need: 0 };
+			statement.incomeByPerson[id] = 0;
 		}
 		addMode = null;
 		scheduleSave();
@@ -276,13 +260,14 @@
 			formError = 'Mindestens eine Person muss aktiv bleiben.';
 			return;
 		}
-		if (!confirm('Person aus zukünftigen und noch offenen Abrechnungen entfernen?')) return;
+		if (!confirm('Person samt Einkommen und eigenen Zielen aus offenen und zukünftigen Abrechnungen entfernen?')) return;
 		const person = household.persons.find((entry) => entry.id === personId);
 		if (!person) return;
 		person.active = false;
 		for (const statement of household.statements.filter((entry) => entry.status === 'draft')) {
 			statement.personIds = statement.personIds.filter((id) => id !== personId);
-			delete statement.personValues[personId];
+			statement.tiers = tiersForPeople(statement.tiers, statement.personIds);
+			delete statement.incomeByPerson[personId];
 			delete statement.personNames[personId];
 		}
 		personEditId = null;
@@ -309,37 +294,7 @@
 			formError = 'Für diesen Monat existiert bereits eine Abrechnung.';
 			return;
 		}
-		const source = activeStatement ?? statements[0] ?? null;
-		const now = new Date().toISOString();
-		const personIds = activePeople.map((person) => person.id);
-		const statement: Statement = {
-			id: crypto.randomUUID(),
-			month: newMonth,
-			status: 'draft',
-			method: source?.method ?? 'equal-total',
-			communityCost: source?.communityCost ?? 0,
-			specialIncomes: [],
-			savings:
-				source?.savings.map((item) => ({
-					id: crypto.randomUUID(),
-					label: item.label,
-					amount: item.amount
-				})) ?? [],
-			personIds,
-			personNames: Object.fromEntries(activePeople.map((person) => [person.id, person.name])),
-			personValues: Object.fromEntries(
-				personIds.map((id) => [
-					id,
-					{
-						income: source?.personValues[id]?.income ?? 0,
-						need: source?.personValues[id]?.need ?? 0
-					}
-				])
-			),
-			notes: '',
-			createdAt: now,
-			updatedAt: now
-		};
+		const statement = newStatement(newMonth, activePeople, statements[0]);
 		household.statements.push(statement);
 		addMode = null;
 		scheduleSave();
@@ -370,14 +325,7 @@
 		const file = input.files?.[0];
 		if (!file || !confirm('Die aktuelle Datenbank durch diese Sicherung ersetzen?')) return;
 		try {
-			const imported = JSON.parse(await file.text()) as HouseholdState;
-			if (
-				imported.version !== 1 ||
-				!Array.isArray(imported.persons) ||
-				!Array.isArray(imported.statements)
-			) {
-				throw new Error();
-			}
+			const imported = parseHouseholdState(JSON.parse(await file.text()));
 			household = imported;
 			await saveNow();
 			const latestStatement = [...imported.statements].sort((a, b) =>
@@ -406,7 +354,7 @@
 	<title>Monatsabrechnung</title>
 	<meta
 		name="description"
-		content="Private Monatsabrechnungen für gemeinsames Einkommen, Sparziele und Taschengeld."
+		content="Gemeinsames Einkommen monatlich nach Priorität auf gemeinsame und persönliche Ziele verteilen."
 	/>
 </svelte:head>
 
@@ -479,12 +427,20 @@
 					<strong>{formatMoney(result.totalIncome)}</strong>
 				</div>
 				<div>
-					<span>Gemeinschaft &amp; Sparen</span>
-					<strong>{formatMoney(result.communityAndSavingBase + result.roundingToCommunity)}</strong>
+					<span>Feste Zielbeträge</span>
+					<strong>{formatMoney(result.fixedTargetTotal)}</strong>
 				</div>
-				<div class:negative={result.rest < 0}>
-					<span>{result.rest < 0 ? 'Nicht gedeckter Betrag' : 'Rest zur Verteilung'}</span>
-					<strong>{formatMoney(Math.abs(result.rest))}</strong>
+				<div class:negative={result.shortfall > 0}>
+					{#if result.shortfall > 0}
+						<span>Offene Zielbeträge</span>
+						<strong>{formatMoney(result.shortfall)}</strong>
+					{:else if result.tiers.at(-1)?.target === null}
+						<span>Rest für {activeStatement.tiers.at(-1)?.label}</span>
+						<strong>{formatMoney(result.totalIncome - result.fixedTargetTotal)}</strong>
+					{:else}
+						<span>Noch nicht verteilt</span>
+						<strong>{formatMoney(result.unallocated)}</strong>
+					{/if}
 				</div>
 			</section>
 
@@ -507,14 +463,11 @@
 									rowKey={`income-${personId}`}
 									label={personName(activeStatement, personId)}
 									hint="Einkommen"
-									amount={activeStatement.personValues[personId]?.income ?? 0}
+									amount={activeStatement.incomeByPerson[personId]}
 									disabled={locked}
 									{editingKey}
-									onOpen={(key) => {
-										editingKey = key;
-										addMode = null;
-									}}
-									onSave={(_, amount) => updatePersonAmount(personId, 'income', amount)}
+									onOpen={openRow}
+									onSave={(_, amount) => updateIncome(personId, amount)}
 								/>
 							{/each}
 							{#each activeStatement.specialIncomes as item (item.id)}
@@ -526,13 +479,9 @@
 									mode="full"
 									disabled={locked}
 									{editingKey}
-									onOpen={(key) => {
-										editingKey = key;
-										addMode = null;
-									}}
-									onSave={(label, amount) =>
-										updateLine('specialIncomes', item.id, label, amount)}
-									onDelete={() => removeLine('specialIncomes', item.id)}
+									onOpen={openRow}
+									onSave={(label, amount) => updateSpecialIncome(item, label, amount)}
+									onDelete={() => removeSpecialIncome(item.id)}
 								/>
 							{/each}
 							<div class="ledger-total">
@@ -544,7 +493,7 @@
 								Sondereinnahme hinzufügen
 							</button>
 							{#if addMode === 'special-income'}
-								<form class="add-editor" onsubmit={(event) => addLine(event, 'specialIncomes')}>
+								<form class="add-editor" onsubmit={addSpecialIncome}>
 									<p class="editor-title">Neue Sondereinnahme</p>
 									<div class="editor-fields">
 										<label><span>Bezeichnung</span><input bind:value={addLabel} placeholder="z. B. Geschenk" /></label>
@@ -563,133 +512,46 @@
 						{/if}
 					</section>
 
-					<section class="section">
-						<div class="section-title">
-							<h2>02 — Gemeinschaft &amp; Sparziele</h2>
-							<span>{activeStatement.savings.length + 1} Positionen</span>
-						</div>
-						<div class="ledger">
-							<LedgerRow
-								rowKey="community"
-								label="Gemeinschaftskosten"
-								hint="Haushalt"
-								amount={activeStatement.communityCost}
-								disabled={locked}
-								{editingKey}
-								onOpen={(key) => {
-									editingKey = key;
-									addMode = null;
-								}}
-								onSave={(_, amount) => updateCommunityCost(amount)}
-							/>
-							{#each activeStatement.savings as item (item.id)}
-								<LedgerRow
-									rowKey={`saving-${item.id}`}
-									label={item.label}
-									hint="Sparziel"
-									amount={item.amount}
-									mode="full"
-									disabled={locked}
-									{editingKey}
-									onOpen={(key) => {
-										editingKey = key;
-										addMode = null;
-									}}
-									onSave={(label, amount) => updateLine('savings', item.id, label, amount)}
-									onDelete={() => removeLine('savings', item.id)}
-								/>
-							{/each}
-							<div class="ledger-total">
-								<strong>Gemeinschaft &amp; Sparen</strong><span></span>
-								<strong>{formatMoney(result.communityAndSavingBase)}</strong>
-							</div>
-						</div>
-						{#if !locked}
-							<button class="add-row" type="button" onclick={() => beginAdd('saving')}>
-								Sparziel hinzufügen
-							</button>
-							{#if addMode === 'saving'}
-								<form class="add-editor" onsubmit={(event) => addLine(event, 'savings')}>
-									<p class="editor-title">Neues Sparziel</p>
-									<div class="editor-fields">
-										<label><span>Bezeichnung</span><input bind:value={addLabel} placeholder="z. B. Urlaub" /></label>
-										<label><span>Monatlicher Betrag</span><input class="money-input" bind:value={addAmount} inputmode="decimal" placeholder="0,00" /></label>
-									</div>
-									{#if formError}<p class="form-error">{formError}</p>{/if}
-									<div class="editor-actions">
-										<span></span>
-										<div class="button-group">
-											<button class="button secondary" type="button" onclick={() => (addMode = null)}>Abbrechen</button>
-											<button class="button primary-small" type="submit">Übernehmen</button>
-										</div>
-									</div>
-								</form>
-							{/if}
-						{/if}
-					</section>
-
-					<section class="section">
-						<div class="section-title">
-							<h2>03 — Persönlicher Bedarf</h2>
-							<span>vor Taschengeld</span>
-						</div>
-						<div class="ledger">
-							{#each activeStatement.personIds as personId (personId)}
-								<LedgerRow
-									rowKey={`need-${personId}`}
-									label={personName(activeStatement, personId)}
-									hint="benötigt"
-									amount={activeStatement.personValues[personId]?.need ?? 0}
-									disabled={locked}
-									{editingKey}
-									onOpen={(key) => {
-										editingKey = key;
-										addMode = null;
-									}}
-									onSave={(_, amount) => updatePersonAmount(personId, 'need', amount)}
-								/>
-							{/each}
-							<div class="ledger-total">
-								<strong>Persönlicher Bedarf gesamt</strong><span></span>
-								<strong>{formatMoney(result.personalNeedTotal)}</strong>
-							</div>
-						</div>
-					</section>
+					{#key activeStatement.id}
+						<TierList
+							statement={activeStatement}
+							allocations={result.tiers}
+							{editingKey}
+							onOpen={openRow}
+							onChange={updateTiers}
+						/>
+					{/key}
 				</div>
 
 				<aside>
 					<section class="section">
 						<div class="section-title">
-							<h2>04 — Berechnung</h2>
-							<span>Kontrollrechnung</span>
+							<h2>03 — Verteilung</h2>
+							<span>Tatsächliche Beträge</span>
 						</div>
 						<div class="calculation">
-							<div><span></span><span>Gesamteinkommen</span><strong>{formatMoney(result.totalIncome)}</strong></div>
-							<div><span>−</span><span>Gemeinschaft &amp; Sparen</span><strong>{formatMoney(result.communityAndSavingBase)}</strong></div>
-							<div><span>−</span><span>Persönlicher Bedarf</span><strong>{formatMoney(result.personalNeedTotal)}</strong></div>
-							<div class="calculation-result"><span>=</span><span>Rest</span><strong>{formatMoney(result.rest)}</strong></div>
+							<div><span></span><span>Gemeinsame Ziele</span><strong>{formatMoney(result.communityTotal)}</strong></div>
+							<div><span>+</span><span>Persönliche Ziele</span><strong>{formatMoney(result.distributedTotal - result.communityTotal)}</strong></div>
+							<div class="calculation-result"><span>=</span><span>Verteilt</span><strong>{formatMoney(result.distributedTotal)}</strong></div>
 						</div>
+						{#if result.shortfall > 0}
+							<p class="warning-note">
+								Für die festen Ziele fehlen {formatMoney(result.shortfall)}. Das gesamte Einkommen ist verteilt.
+							</p>
+						{:else if result.unallocated > 0}
+							<p class="rounding-note">
+								{formatMoney(result.unallocated)} bleiben ohne Zuordnung auf dem Gemeinschaftskonto.
+								{#if !locked}Eine letzte Stufe kann den gesamten Restbetrag aufnehmen.{/if}
+							</p>
+						{/if}
 					</section>
 
 					<section class="section">
 						<div class="section-title">
-							<h2>05 — Verteilung</h2>
-							<span>Ergebnis</span>
+							<h2>04 — Überweisungen</h2>
+							<span>Pro Person</span>
 						</div>
 						<div class="distribution">
-							<label class="select-field">
-								<span>Verteilungsmethode</span>
-								<select value={activeStatement.method} onchange={setMethod} disabled={locked}>
-									<option value="equal-total">Gleicher persönlicher Gesamtbetrag</option>
-									<option value="equal-pocket">Gleiches Taschengeld</option>
-								</select>
-							</label>
-							<p class="distribution-note">
-								{activeStatement.method === 'equal-total'
-									? 'Niedrigere persönliche Bedarfe werden zuerst ausgeglichen. Der verbleibende Betrag wird anschließend gleich verteilt.'
-									: 'Der verfügbare Rest wird gleichmäßig als Taschengeld auf alle Personen verteilt.'}
-							</p>
-
 							<div class="result-table">
 								{#each activeStatement.personIds as personId (personId)}
 									{@const communityTransfer = result.communityTransferByPerson[personId] ?? 0}
@@ -697,12 +559,11 @@
 										<div class="person-breakdown">
 											<strong>{personName(activeStatement, personId)}</strong>
 											<span>
-												{formatMoney(activeStatement.personValues[personId]?.need ?? 0)} Bedarf +
-												{formatMoney(result.pocketByPerson[personId] ?? 0)} Taschengeld
+												{formatMoney(activeStatement.incomeByPerson[personId])} Einkommen
 											</span>
 										</div>
 										<div class="person-receives">
-											<span>Erhält</span>
+											<span>Persönlich verfügbar</span>
 											<strong>{formatMoney(result.personalTotalByPerson[personId] ?? 0)}</strong>
 										</div>
 										<div class:incoming-transfer={communityTransfer < 0} class="person-transfer">
@@ -718,35 +579,19 @@
 							</div>
 
 							<div class="community-transfer-total">
-								<span>Gemeinschaftskonto erhält insgesamt</span>
-								<strong>{formatMoney(result.communityAndSavingBase + result.roundingToCommunity)}</strong>
+								<span>Auf dem Gemeinschaftskonto verbleiben</span>
+								<strong>{formatMoney(result.communityTotal + result.unallocated)}</strong>
 							</div>
 							{#if result.specialIncomeTotal > 0}
 								<p class="transfer-note">
-									Darin enthalten: {formatMoney(result.specialIncomeTotal)} Sondereinnahmen, die keiner Person zugeordnet sind.
+									{formatMoney(result.specialIncomeTotal)} Sondereinnahmen werden direkt auf dem Gemeinschaftskonto berücksichtigt.
 								</p>
 							{/if}
 							{#if result.roundingToCommunity > 0}
-								<p class="rounding-note">
-									{formatMoney(result.roundingToCommunity)} Rundungsrest gehen zusätzlich an das Gemeinschaftskonto.
+								<p class="transfer-note">
+									Im gemeinsamen Betrag sind {formatMoney(result.roundingToCommunity)} Rundungsrest aus der gleichmäßigen Verteilung enthalten.
 								</p>
 							{/if}
-							{#if result.rest < 0}
-								<p class="warning-note">
-									Die eingeplanten Beträge übersteigen das Einkommen um {formatMoney(Math.abs(result.rest))}.
-								</p>
-							{:else if activeStatement.method === 'equal-total' && !result.equalizationReached}
-								<p class="warning-note">
-									Der Rest reicht nicht aus, um alle persönlichen Gesamtbeträge vollständig anzugleichen.
-								</p>
-							{/if}
-
-							<div class="balance-check">
-								<span>Kontrollsumme: {formatMoney(result.distributedTotal)}</span>
-								<strong class:invalid={!result.balanced}>
-									{result.balanced ? 'Vollständig verteilt' : 'Nicht ausgeglichen'}
-								</strong>
-							</div>
 						</div>
 					</section>
 
@@ -800,14 +645,14 @@
 
 			<div class="archive-list">
 				<div class="archive-header">
-					<span>Monat</span><span>Einkommen</span><span>Gemeinschaft &amp; Sparen</span><span>Status</span>
+					<span>Monat</span><span>Einkommen</span><span>Gemeinsame Ziele</span><span>Status</span>
 				</div>
 				{#each statements as statement (statement.id)}
 					{@const archiveResult = calculateStatement(statement)}
 					<a class="archive-row" href={statementHref(statement)} onclick={prepareNavigation}>
 						<strong>{monthLabel(statement.month)}</strong>
 						<span>{formatMoney(archiveResult.totalIncome)}</span>
-						<span>{formatMoney(archiveResult.communityAndSavingBase)}</span>
+						<span>{formatMoney(archiveResult.communityTotal)}</span>
 						<span>{statement.status === 'final' ? 'Abgeschlossen' : 'Entwurf'}</span>
 					</a>
 				{/each}
@@ -824,7 +669,7 @@
 				</div>
 			</header>
 			<p class="settings-intro">
-				Personen werden einmal für den Haushalt definiert. Neue Personen erhalten in allen offenen und zukünftigen Abrechnungen automatisch feste Zeilen für Einkommen, persönlichen Bedarf und Verteilung.
+				Neue Personen erhalten in allen offenen und zukünftigen Abrechnungen eine eigene Einkommenszeile. Du kannst ihnen Ziele zuweisen. An gleich aufgeteilten Beträgen nehmen sie automatisch teil.
 			</p>
 
 			<section class="settings-section">
@@ -836,7 +681,7 @@
 					{#each activePeople as person (person.id)}
 						<button class="person-definition" type="button" onclick={() => startPersonEdit(person)}>
 							<strong>{person.name}</strong>
-							<span>Automatisch in Einnahmen, persönlichem Bedarf und Verteilung</span>
+							<span>Einkommen und persönliche Ziele</span>
 						</button>
 						{#if personEditId === person.id}
 							<form class="person-editor" onsubmit={(event) => renamePerson(event, person.id)}>

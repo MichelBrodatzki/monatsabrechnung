@@ -1,4 +1,3 @@
-export type DistributionMethod = 'equal-pocket' | 'equal-total';
 export type StatementStatus = 'draft' | 'final';
 
 export type Person = {
@@ -14,46 +13,57 @@ export type LineItem = {
 	amount: number;
 };
 
-export type PersonValues = {
-	income: number;
-	need: number;
+export type Recipient = 'community' | 'equal' | 'equalize' | `person:${string}`;
+
+export type Goal = {
+	label: string;
+	recipient: Recipient;
+	// In cents. Only a single goal in the last tier can take the remainder.
+	amount: number | null;
+};
+
+export type Tier = {
+	id: string;
+	label: string;
+	goals: Goal[];
 };
 
 export type Statement = {
 	id: string;
 	month: string;
 	status: StatementStatus;
-	method: DistributionMethod;
-	communityCost: number;
 	specialIncomes: LineItem[];
-	savings: LineItem[];
+	tiers: Tier[];
 	personIds: string[];
 	personNames: Record<string, string>;
-	personValues: Record<string, PersonValues>;
+	incomeByPerson: Record<string, number>;
 	notes: string;
 	createdAt: string;
 	updatedAt: string;
 };
 
 export type HouseholdState = {
-	version: 1;
+	version: 2;
 	persons: Person[];
 	statements: Statement[];
+};
+
+export type TierAllocation = {
+	target: number | null;
+	funded: number;
+	goalAmounts: number[];
 };
 
 export type CalculationResult = {
 	totalIncome: number;
 	specialIncomeTotal: number;
-	savingTotal: number;
-	communityAndSavingBase: number;
-	personalNeedTotal: number;
-	rest: number;
-	pocketByPerson: Record<string, number>;
+	tiers: TierAllocation[];
+	fixedTargetTotal: number;
+	shortfall: number;
+	unallocated: number;
+	distributedTotal: number;
 	personalTotalByPerson: Record<string, number>;
 	communityTransferByPerson: Record<string, number>;
-	communityTransferTotal: number;
+	communityTotal: number;
 	roundingToCommunity: number;
-	distributedTotal: number;
-	balanced: boolean;
-	equalizationReached: boolean;
 };

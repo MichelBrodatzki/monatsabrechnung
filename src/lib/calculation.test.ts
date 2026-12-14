@@ -1,94 +1,122 @@
 import { describe, expect, it } from 'vitest';
 import { calculateStatement } from './calculation';
 import { createDefaultState } from './default-state';
-import type { Statement } from './types';
+import { moveTier, saveTier } from './tiers';
+import type { Goal, Recipient, Tier } from './types';
 
-describe('calculateStatement', () => {
-	it('verteilt das Beispiel-Taschengeld gleichmäßig', () => {
-		const statement = exampleStatement();
-		statement.method = 'equal-pocket';
-
-		const result = calculateStatement(statement);
-
-		expect(result.rest).toBe(20262);
-		expect(result.pocketByPerson['person-1']).toBe(10131);
-		expect(result.pocketByPerson['person-2']).toBe(10131);
-		expect(result.balanced).toBe(true);
-	});
-
-	it('gleicht im Beispiel die persönlichen Gesamtbeträge aus', () => {
-		const result = calculateStatement(exampleStatement());
-
-		expect(result.pocketByPerson['person-1']).toBe(18429);
-		expect(result.pocketByPerson['person-2']).toBe(1833);
-		expect(result.personalTotalByPerson['person-1']).toBe(37264);
-		expect(result.personalTotalByPerson['person-2']).toBe(37264);
-		expect(result.communityTransferByPerson['person-1']).toBe(293604);
-		expect(result.communityTransferByPerson['person-2']).toBe(23022);
-		expect(result.communityTransferTotal).toBe(316626);
-		expect(result.roundingToCommunity).toBe(0);
-	});
-
-	it('gibt einen unteilbaren Cent ans Gemeinschaftskonto', () => {
-		const statement = exampleStatement();
-		statement.method = 'equal-pocket';
-		statement.personValues['person-1'].income += 1;
-
-		const result = calculateStatement(statement);
-
-		expect(result.rest).toBe(20263);
-		expect(result.pocketByPerson['person-1']).toBe(10131);
-		expect(result.pocketByPerson['person-2']).toBe(10131);
-		expect(result.roundingToCommunity).toBe(1);
-		expect(result.balanced).toBe(true);
-	});
-
-	it('verallgemeinert den Ausgleich auf drei Personen', () => {
-		const statement = bareStatement();
-		statement.personIds = ['a', 'b', 'c'];
-		statement.personValues = {
-			a: { income: 1200, need: 100 },
-			b: { income: 0, need: 200 },
-			c: { income: 0, need: 300 }
-		};
-
-		const result = calculateStatement(statement);
-
-		expect(result.rest).toBe(600);
-		expect(result.pocketByPerson).toEqual({ a: 300, b: 200, c: 100 });
-		expect(result.personalTotalByPerson).toEqual({ a: 400, b: 400, c: 400 });
-	});
-
-	it('weist ein Defizit aus und verteilt kein Taschengeld', () => {
-		const statement = exampleStatement();
-		statement.communityCost += 30000;
-
-		const result = calculateStatement(statement);
-
-		expect(result.rest).toBe(-9738);
-		expect(result.pocketByPerson).toEqual({ 'person-1': 0, 'person-2': 0 });
-		expect(result.balanced).toBe(false);
-	});
-});
-
-function exampleStatement(): Statement {
-	return structuredClone(createDefaultState().statements[0]);
+function goal(recipient: Recipient, amount: number | null): Goal {
+	return { label: '', recipient, amount };
 }
 
-function bareStatement(): Statement {
+function tier(id: string, ...goals: Goal[]): Tier {
+	return { id, label: id, goals };
+}
+
+function example(income: number) {
 	return {
-		id: 'test',
-		month: '2026-07',
-		status: 'draft',
-		method: 'equal-total',
-		communityCost: 0,
-		specialIncomes: [],
-		savings: [],
-		personIds: [],
-		personNames: {},
-		personValues: {},
-		notes: '',
-		createdAt: '',
-		updatedAt: ''
+		...createDefaultState().statements[0],
+		personIds: ['a', 'b'],
+		personNames: { a: 'A', b: 'B' },
+		incomeByPerson: { a: income, b: 0 },
+		tiers: [
+			tier('Haushalt', goal('community', 500)),
+			tier('Bedarf', goal('person:a', 100), goal('person:b', 200)),
+			tier('Wünsche', goal('equal', 100)),
+			tier('ETFs', goal('community', null))
+		]
 	};
 }
+
+describe('Ziele nach Priorität', () => {
+	it.each([
+		[0, [0, 0, 0, 0]],
+		[250, [250, 0, 0, 0]],
+		[500, [500, 0, 0, 0]],
+		[710, [500, 210, 0, 0]],
+		[900, [500, 300, 100, 0]],
+		[1023, [500, 300, 100, 123]]
+	] as const)('verteilt %i Cent bis zur letzten erreichbaren Stufe', (income, expected) => {
+		const result = calculateStatement(example(income));
+		expect(result.tiers.map((t) => t.funded)).toEqual(expected);
+		expect(result.fixedTargetTotal).toBe(900);
+		expect(result.shortfall).toBe(Math.max(0, 900 - income));
+		expect(result.distributedTotal).toBe(income);
+		expect(result.unallocated).toBe(0);
+	});
+
+	it('verteilt anteilig und berechnet Überweisungen nur aus gedeckten Beträgen', () => {
+		const result = calculateStatement(example(712));
+		expect(result.tiers[1].goalAmounts).toEqual([71, 141]);
+		expect(result.personalTotalByPerson).toEqual({ a: 71, b: 141 });
+		expect(result.communityTransferByPerson).toEqual({ a: 641, b: -141 });
+		expect(result.communityTotal).toBe(500);
+	});
+
+	it('vergibt bei gleichem Rest den letzten Cent in Reihenfolge der Ziele', () => {
+		const statement = example(3);
+		statement.tiers = [tier('A', goal('community', 0), goal('person:b', 2), goal('person:a', 2))];
+		expect(calculateStatement(statement).tiers[0].goalAmounts).toEqual([0, 2, 1]);
+	});
+
+	it('berücksichtigt Sondereinnahmen und lässt überschüssiges Geld ohne Reststufe frei', () => {
+		const statement = example(850);
+		statement.tiers.pop();
+		statement.specialIncomes = [{ id: 'gift', label: 'Geschenk', amount: 200 }];
+		const result = calculateStatement(statement);
+		expect(result.totalIncome).toBe(1050);
+		expect(result.unallocated).toBe(150);
+		expect(result.distributedTotal).toBe(900);
+		expect(result.communityTotal).toBe(500);
+		expect(result.personalTotalByPerson).toEqual({ a: 150, b: 250 });
+		expect(result.communityTransferByPerson).toEqual({ a: 700, b: -250 });
+	});
+
+	it('erlaubt leere Pläne und einen persönlichen Restbetrag als einziges Ziel', () => {
+		const statement = example(235);
+		statement.tiers = [];
+		expect(calculateStatement(statement).unallocated).toBe(235);
+		statement.tiers = [tier('A', goal('person:b', null))];
+		expect(calculateStatement(statement).personalTotalByPerson).toEqual({ a: 0, b: 235 });
+	});
+
+	it('leitet unteilbare Cent aus gleich aufgeteilten Beträgen ans Gemeinschaftskonto', () => {
+		const result = calculateStatement(example(863));
+		expect(result.personalTotalByPerson).toEqual({ a: 131, b: 231 });
+		expect(result.roundingToCommunity).toBe(1);
+		expect(result.communityTotal).toBe(501);
+		expect(result.distributedTotal).toBe(863);
+	});
+
+	it.each([
+		[650, { a: 150, b: 200, c: 300 }, 0],
+		[801, { a: 250, b: 250, c: 300 }, 1],
+		[1200, { a: 400, b: 400, c: 400 }, 0]
+	] as const)('gleicht bei %i Cent persönliche Beträge stufenweise an', (income, totals, rounding) => {
+		const result = calculateStatement({
+			...example(income),
+			personIds: ['a', 'b', 'c'],
+			incomeByPerson: { a: income, b: 0, c: 0 },
+			tiers: [
+				tier('Bedarf', goal('person:a', 100), goal('person:b', 200), goal('person:c', 300)),
+				tier('Rest', goal('equalize', null))
+			]
+		});
+		expect(result.personalTotalByPerson).toEqual(totals);
+		expect(result.roundingToCommunity).toBe(rounding);
+		expect(result.distributedTotal).toBe(income);
+	});
+
+	it('ändert die Verteilung mit der Priorität und hält die Reststufe am Ende', () => {
+		const statement = example(300);
+		const original = statement.tiers;
+		statement.tiers = moveTier(original, 1, -1);
+		expect(calculateStatement(statement).personalTotalByPerson).toEqual({ a: 100, b: 200 });
+		expect(moveTier(original, 3, -1)).toEqual(original);
+		expect(moveTier(original, 2, 1)).toEqual(original);
+		const extra = tier('Zusatz', goal('community', 10));
+		expect(saveTier(original, extra).slice(-2)).toEqual([extra, original[3]]);
+		const rest = tier('Haushalt', goal('community', null));
+		expect(saveTier(original.slice(0, 3), rest)).toEqual([original[1], original[2], rest]);
+		expect(() => saveTier(original, rest)).toThrow();
+	});
+});

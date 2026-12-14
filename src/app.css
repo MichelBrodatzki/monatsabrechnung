@@ -232,7 +232,6 @@ h1 {
 }
 
 .month-control > span,
-.select-field > span,
 .editor-fields label > span,
 .new-month-form label > span {
 	color: var(--muted);
@@ -280,6 +279,7 @@ h1 {
 	font-weight: 690;
 	letter-spacing: 0.09em;
 	text-transform: uppercase;
+	overflow-wrap: anywhere;
 }
 
 .summary-strip strong {
@@ -599,35 +599,6 @@ h1 {
 	border: 1px solid var(--line);
 }
 
-.select-field {
-	display: grid;
-	gap: 8px;
-}
-
-.select-field select {
-	width: 100%;
-	height: 42px;
-	padding: 0 36px 0 13px;
-	border: 1px solid var(--line-strong);
-	border-radius: 0;
-	background: var(--paper);
-	color: var(--ink);
-	font-size: 13px;
-	font-weight: 590;
-}
-
-.select-field select:disabled {
-	opacity: 1;
-	color: var(--ink);
-}
-
-.distribution-note {
-	margin: 10px 0 18px;
-	color: var(--muted);
-	font-size: 11px;
-	line-height: 1.45;
-}
-
 .result-table {
 	border-top: 2px solid var(--ink);
 	border-bottom: 2px solid var(--ink);
@@ -753,26 +724,6 @@ h1 {
 .warning-note {
 	background: #f3e9dc;
 	color: var(--warning);
-}
-
-.balance-check {
-	margin-top: 14px;
-	padding-top: 11px;
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	color: var(--muted);
-	font-size: 11px;
-}
-
-.balance-check strong {
-	color: var(--accent);
-	font-size: 11px;
-}
-
-.balance-check strong.invalid {
-	color: var(--danger);
 }
 
 .statement-actions {
@@ -966,7 +917,7 @@ h1 {
 	}
 
 	.workgrid {
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 38px;
 	}
 }
@@ -1079,8 +1030,7 @@ h1 {
 	}
 
 	.editor-actions,
-	.statement-actions,
-	.balance-check {
+	.statement-actions {
 		align-items: stretch;
 		flex-direction: column;
 	}
@@ -1227,8 +1177,10 @@ h1 {
 		padding-top: 12px;
 		grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
 		gap: 24px;
+	}
+
+	.person-result, .ledger-row {
 		break-inside: avoid;
-		page-break-inside: avoid;
 	}
 
 	.section + .section {
@@ -1311,30 +1263,6 @@ h1 {
 		gap: 8px;
 	}
 
-	.select-field {
-		gap: 2px;
-	}
-
-	.select-field > span {
-		font-size: 7.5px;
-	}
-
-	.select-field select {
-		height: auto;
-		padding: 0;
-		border: 0;
-		background: transparent;
-		font-size: 11px;
-		appearance: none !important;
-		-moz-appearance: none !important;
-	}
-
-	.distribution-note {
-		margin: 5px 0 10px;
-		font-size: 9px;
-		line-height: 1.3;
-	}
-
 	.person-breakdown {
 		gap: 3px;
 	}
@@ -1395,16 +1323,5 @@ h1 {
 		padding: 6px 8px;
 		font-size: 8.5px;
 		line-height: 1.3;
-	}
-
-	.balance-check {
-		margin-top: 8px;
-		padding-top: 7px;
-		gap: 8px;
-		font-size: 9px;
-	}
-
-	.balance-check strong {
-		font-size: 9px;
 	}
 }

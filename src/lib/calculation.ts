@@ -1,136 +1,100 @@
-import type { CalculationResult, Statement } from './types';
+import { isRemainder } from './tiers';
+import type { CalculationResult, Statement, TierAllocation } from './types';
 
 export function calculateStatement(statement: Statement): CalculationResult {
-	const personIds = statement.personIds;
+	const { personIds, incomeByPerson } = statement;
 	const specialIncomeTotal = sum(statement.specialIncomes.map((item) => item.amount));
-	const totalIncome =
-		sum(personIds.map((id) => statement.personValues[id]?.income ?? 0)) + specialIncomeTotal;
-	const savingTotal = sum(statement.savings.map((item) => item.amount));
-	const communityAndSavingBase = statement.communityCost + savingTotal;
-	const personalNeedTotal = sum(
-		personIds.map((id) => statement.personValues[id]?.need ?? 0)
-	);
-	const rest = totalIncome - communityAndSavingBase - personalNeedTotal;
-	const pocketByPerson = Object.fromEntries(personIds.map((id) => [id, 0]));
-
+	const totalIncome = sum(personIds.map((id) => incomeByPerson[id])) + specialIncomeTotal;
+	const personalTotalByPerson = Object.fromEntries(personIds.map((id) => [id, 0]));
+	let available = totalIncome;
+	let fixedTargetTotal = 0;
+	let communityTotal = 0;
 	let roundingToCommunity = 0;
-	let equalizationReached = true;
 
-	if (rest >= 0 && personIds.length > 0) {
-		if (statement.method === 'equal-pocket') {
-			const share = Math.floor(rest / personIds.length);
-			roundingToCommunity = rest - share * personIds.length;
-			for (const id of personIds) pocketByPerson[id] = share;
-		} else {
-			const outcome = distributeToEqualTotals(
-				personIds.map((id) => ({
-					id,
-					need: statement.personValues[id]?.need ?? 0
-				})),
-				rest
-			);
-			Object.assign(pocketByPerson, outcome.pockets);
-			roundingToCommunity = outcome.rounding;
-			equalizationReached = outcome.equalizationReached;
-		}
-	} else if (rest < 0) {
-		equalizationReached = false;
-	}
+	const tiers = statement.tiers.map((tier): TierAllocation => {
+		const amounts = tier.goals.map((goal) => goal.amount ?? available);
+		const target = isRemainder(tier) ? null : sum(amounts);
+		const funded = Math.min(available, target ?? available);
+		const goalAmounts = target !== null && funded < target
+			? proportionalShares(amounts, target, funded)
+			: amounts;
+		fixedTargetTotal += target ?? 0;
+		available -= funded;
 
-	const personalTotalByPerson = Object.fromEntries(
-		personIds.map((id) => [
-			id,
-			(statement.personValues[id]?.need ?? 0) + (pocketByPerson[id] ?? 0)
-		])
-	);
-	const communityTransferByPerson = Object.fromEntries(
-		personIds.map((id) => [
-			id,
-			(statement.personValues[id]?.income ?? 0) - (personalTotalByPerson[id] ?? 0)
-		])
-	);
-	const communityTransferTotal = sum(Object.values(communityTransferByPerson));
-	const distributedTotal =
-		communityAndSavingBase +
-		roundingToCommunity +
-		personalNeedTotal +
-		sum(Object.values(pocketByPerson));
+		tier.goals.forEach(({ recipient }, index) => {
+			const amount = goalAmounts[index];
+			if (recipient === 'community') {
+				communityTotal += amount;
+			} else if (recipient === 'equal' || recipient === 'equalize') {
+				const rounding = splitBetweenPeople(personalTotalByPerson, amount, recipient === 'equalize');
+				roundingToCommunity += rounding;
+				communityTotal += rounding;
+			} else {
+				const id = recipient.slice('person:'.length);
+				personalTotalByPerson[id] += amount;
+			}
+		});
+		return { target, funded, goalAmounts };
+	});
 
 	return {
 		totalIncome,
 		specialIncomeTotal,
-		savingTotal,
-		communityAndSavingBase,
-		personalNeedTotal,
-		rest,
-		pocketByPerson,
+		tiers,
+		fixedTargetTotal,
+		shortfall: Math.max(0, fixedTargetTotal - totalIncome),
+		unallocated: available,
+		distributedTotal: communityTotal + sum(Object.values(personalTotalByPerson)),
 		personalTotalByPerson,
-		communityTransferByPerson,
-		communityTransferTotal,
-		roundingToCommunity,
-		distributedTotal,
-		balanced: distributedTotal === totalIncome,
-		equalizationReached
+		communityTransferByPerson: Object.fromEntries(
+			personIds.map((id) => [id, incomeByPerson[id] - personalTotalByPerson[id]])
+		),
+		communityTotal,
+		roundingToCommunity
 	};
 }
 
-function distributeToEqualTotals(
-	people: Array<{ id: string; need: number }>,
-	available: number
-): {
-	pockets: Record<string, number>;
-	rounding: number;
-	equalizationReached: boolean;
-} {
-	const sorted = [...people].sort((a, b) => a.need - b.need || a.id.localeCompare(b.id));
-	const pockets = Object.fromEntries(people.map((person) => [person.id, 0]));
+// Largest remainder method. Integer products keep fractional cents exact even for
+// large targets. A tie goes to the first goal in the tier.
+function proportionalShares(amounts: number[], target: number, funded: number): number[] {
+	if (!funded) return amounts.map(() => 0);
+	const denominator = BigInt(target);
+	const products = amounts.map((amount) => BigInt(amount) * BigInt(funded));
+	const shares = products.map((product) => Number(product / denominator));
+	const order = products
+		.map((product, index) => ({ index, fraction: Number(product % denominator) }))
+		.sort((a, b) => b.fraction - a.fraction);
+	const extraCents = funded - sum(shares);
+	for (let i = 0; i < extraCents; i++) shares[order[i].index]++;
+	return shares;
+}
 
-	if (sorted.length === 0 || available <= 0) {
-		return {
-			pockets,
-			rounding: 0,
-			equalizationReached:
-				sorted.length < 2 || sorted.every((person) => person.need === sorted[0].need)
-		};
-	}
-
-	let budget = available;
-	let activeCount = 1;
-	let level = sorted[0].need;
-
-	for (let index = 1; index < sorted.length; index += 1) {
-		const nextLevel = sorted[index].need;
-		const difference = nextLevel - level;
-		const cost = difference * activeCount;
-
-		if (budget < cost) {
-			const share = Math.floor(budget / activeCount);
-			for (let activeIndex = 0; activeIndex < activeCount; activeIndex += 1) {
-				pockets[sorted[activeIndex].id] += share;
-			}
-			return {
-				pockets,
-				rounding: budget - share * activeCount,
-				equalizationReached: false
-			};
+// For the optional equalization of the last tier, bring the lowest personal
+// totals up to the next level before splitting the rest. As before, indivisible
+// cents in an equal split stay in the shared account.
+function splitBetweenPeople(
+	totals: Record<string, number>,
+	amount: number,
+	equalize: boolean
+): number {
+	const ids = Object.keys(totals);
+	let count = ids.length;
+	if (equalize) {
+		ids.sort((a, b) => totals[a] - totals[b]);
+		count = 1;
+		while (count < ids.length) {
+			const cost = (totals[ids[count]] - totals[ids[count - 1]]) * count;
+			if (cost > amount) break;
+			amount -= cost;
+			count++;
 		}
-
-		for (let activeIndex = 0; activeIndex < activeCount; activeIndex += 1) {
-			pockets[sorted[activeIndex].id] += difference;
-		}
-		budget -= cost;
-		level = nextLevel;
-		activeCount += 1;
 	}
-
-	const share = Math.floor(budget / sorted.length);
-	for (const person of sorted) pockets[person.id] += share;
-
-	return {
-		pockets,
-		rounding: budget - share * sorted.length,
-		equalizationReached: true
-	};
+	const share = Math.floor(amount / count);
+	const level = totals[ids[count - 1]];
+	for (let i = 0; i < count; i++) {
+		totals[ids[i]] = (equalize ? level : totals[ids[i]]) + share;
+	}
+	return amount % count;
 }
 
 function sum(values: number[]): number {

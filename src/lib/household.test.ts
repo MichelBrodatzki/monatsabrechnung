@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import { calculateStatement } from './calculation';
+import { createDefaultState } from './default-state';
+import { newStatement, parseHouseholdState } from './household';
+import { formatMoneyInput, parseMoney } from './money';
+
+function legacy(method: string) {
+	const { persons, statements } = createDefaultState();
+	const { tiers, incomeByPerson, ...original } = statements[0];
+	return {
+		version: 1,
+		persons,
+		statements: [{
+			...original,
+			status: 'final',
+			method,
+			communityCost: 246626,
+			savings: [
+				{ id: 'saving-funds', label: 'Fonds', amount: 50000 },
+				{ id: 'saving-cash', label: 'Tagesgeld', amount: 20000 }
+			],
+			personValues: {
+				'person-1': { income: 330868, need: 18835 },
+				'person-2': { income: 60286, need: 35431 }
+			}
+		}]
+	};
+}
+
+describe('Haushaltsdaten', () => {
+	it('übernimmt alte Abrechnungen mit Ausgleich und unveränderten Überweisungen', () => {
+		const migrated = parseHouseholdState(legacy('equal-total'));
+		const statement = migrated.statements[0];
+		expect(migrated.version).toBe(2);
+		expect(statement.status).toBe('final');
+		expect(statement.tiers[2].goals.map((goal) => goal.label)).toEqual(['Fonds', 'Tagesgeld']);
+		expect(statement).not.toHaveProperty('method');
+		const result = calculateStatement(statement);
+		expect(result.personalTotalByPerson).toEqual({ 'person-1': 37264, 'person-2': 37264 });
+		expect(result.communityTransferByPerson).toEqual({ 'person-1': 293604, 'person-2': 23022 });
+		expect(result.communityTotal).toBe(316626);
+		expect(parseHouseholdState(JSON.parse(JSON.stringify(migrated)))).toEqual(migrated);
+	});
+
+	it('übernimmt gleiches Taschengeld inklusive Rundungsrest', () => {
+		const state = legacy('equal-pocket');
+		state.statements[0].personValues['person-1'].income++;
+		const result = calculateStatement(parseHouseholdState(state).statements[0]);
+		expect(result.personalTotalByPerson).toEqual({ 'person-1': 28966, 'person-2': 45562 });
+		expect(result.roundingToCommunity).toBe(1);
+	});
+
+	it('deckt ein altes Defizit durch geringere Sparbeträge', () => {
+		const state = legacy('equal-total');
+		state.statements[0].communityCost += 30000;
+		const result = calculateStatement(parseHouseholdState(state).statements[0]);
+		expect(result.shortfall).toBe(9738);
+		expect(result.tiers[2].funded).toBe(60262);
+		expect(result.tiers[3].funded).toBe(0);
+		expect(result.distributedTotal).toBe(result.totalIncome);
+	});
+
+	it('kopiert nur aktive Ziele und wiederkehrende Einkommen unabhängig in neue Monate', () => {
+		const { persons, statements: [source] } = createDefaultState();
+		source.specialIncomes.push({ id: 'extra', label: 'Bonus', amount: 900 });
+		source.status = 'final';
+		const next = newStatement('2026-08', [persons[0], { ...persons[1], id: 'new' }], source);
+		expect(next.status).toBe('draft');
+		expect(next.specialIncomes).toEqual([]);
+		expect(next.incomeByPerson).toEqual({ 'person-1': 330868, new: 0 });
+		expect(next.tiers[1].goals).toEqual([source.tiers[1].goals[0]]);
+		expect(next.tiers.at(-1)?.goals[0].amount).toBeNull();
+		next.tiers[1].goals[0].amount = 0;
+		expect(source.tiers[1].goals[0].amount).toBe(18835);
+	});
+
+	it('weist unzulässige Reststufen, Beträge und Empfänger zurück', () => {
+		const state = createDefaultState();
+		const tiers = state.statements[0].tiers;
+		const goal = tiers[0].goals[0];
+		for (const amount of [-1, 0.1, null, Number.MAX_SAFE_INTEGER]) {
+			goal.amount = amount;
+			expect(() => parseHouseholdState(state)).toThrow();
+		}
+		goal.amount = 0;
+		goal.recipient = 'person:missing';
+		expect(() => parseHouseholdState(state)).toThrow();
+		goal.recipient = 'community';
+		tiers.at(-1)!.goals.push(goal);
+		expect(() => parseHouseholdState(state)).toThrow();
+	});
+});
+
+it('liest Centbeträge mit Komma oder Dezimalpunkt ohne Rundungsfehler', () => {
+	expect(parseMoney(formatMoneyInput(123456))).toBe(123456);
+	expect(parseMoney('1.234')).toBe(123400);
+	expect(parseMoney('123.45')).toBe(12345);
+	expect(parseMoney('0,01 €')).toBe(1);
+	for (const value of ['', '1,123', '-5', '12e5', '1.23.4']) expect(parseMoney(value)).toBeNull();
+});

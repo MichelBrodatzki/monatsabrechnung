@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { env } from '$env/dynamic/private';
 import { createDefaultState } from '$lib/default-state';
+import { parseHouseholdState } from '$lib/household';
 import type { HouseholdState } from '$lib/types';
 
 export interface AuthUser {
@@ -96,7 +97,7 @@ const purgeFlowsStatement = database.prepare('DELETE FROM auth_flows WHERE expir
 
 export function readState(): HouseholdState {
 	const row = readStatement.get() as { payload: string } | undefined;
-	if (row) return JSON.parse(row.payload) as HouseholdState;
+	if (row) return parseHouseholdState(JSON.parse(row.payload));
 
 	const state = createDefaultState();
 	writeStatement.run(JSON.stringify(state));

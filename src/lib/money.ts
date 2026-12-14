@@ -17,13 +17,14 @@ export function formatMoneyInput(cents: number): string {
 }
 
 export function parseMoney(value: string): number | null {
-	const normalized = value
-		.trim()
-		.replace(/\s/g, '')
-		.replace(/€/g, '')
-		.replace(/\./g, '')
-		.replace(',', '.');
-	const amount = Number(normalized);
-	if (!Number.isFinite(amount)) return null;
-	return Math.round(amount * 100);
+	const input = value.trim().replace(/\s/g, '').replace(/€$/, '');
+	// Accept German thousands separators and decimal commas, as well as a
+	// decimal point from keyboards that don't offer a comma.
+	const normalized = /^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(input)
+		? input.replace(/\./g, '')
+		: input;
+	if (!/^\d+([,.]\d{1,2})?$/.test(normalized)) return null;
+	const [euros, fraction = ''] = normalized.split(/[,.]/);
+	const cents = Number(euros) * 100 + Number(fraction.padEnd(2, '0'));
+	return Number.isSafeInteger(cents) ? cents : null;
 }
