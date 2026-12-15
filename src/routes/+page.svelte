@@ -1,27 +1,26 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ActualSettings from '$lib/ActualSettings.svelte';
 	import { hasActualGoals, hasPendingGoals, refreshActualTiers } from '$lib/actual';
 	import { previewBudget } from '$lib/actual-client';
 	import Contributions from '$lib/Contributions.svelte';
-	import LedgerRow from '$lib/LedgerRow.svelte';
+	import IncomeList from '$lib/IncomeList.svelte';
 	import { calculateStatement } from '$lib/calculation';
 	import { newStatement, parseHouseholdState } from '$lib/household';
-	import { formatMoney, parseMoney } from '$lib/money';
+	import { formatMoney } from '$lib/money';
 	import { tiersForPeople } from '$lib/tiers';
 	import TierList from '$lib/TierList.svelte';
-	import type { HouseholdState, LineItem, Person, Statement, Tier } from '$lib/types';
+	import type { HouseholdState, LineItem, PersonalIncome, Person, Statement, Tier } from '$lib/types';
 
 	type View = 'billing' | 'archive' | 'settings';
-	type AddMode = 'special-income' | 'person' | 'month' | null;
+	type AddMode = 'person' | 'month' | null;
 
 	let household = $state<HouseholdState | null>(null);
 	let editingKey = $state<string | null>(null);
 	let addMode = $state<AddMode>(null);
 	let addLabel = $state('');
-	let addAmount = $state('');
 	let newMonth = $state('');
 	let personEditId = $state<string | null>(null);
 	let personDraftName = $state('');
@@ -169,11 +168,13 @@
 		scheduleSave();
 	}
 
-	function prepareNavigation() {
+	// Recurring sources keep their IDs. Close the editor even when moving
+	// between months with the browser's back or forward button.
+	beforeNavigate(() => {
 		editingKey = null;
 		addMode = null;
 		personEditId = null;
-	}
+	});
 
 	function statementHref(statement: Statement): string {
 		return `/?abrechnung=${encodeURIComponent(statement.month)}`;
@@ -192,9 +193,10 @@
 		addMode = null;
 	}
 
-	function updateIncome(personId: string, amount: number) {
+	function updateIncomes(personal: PersonalIncome[], special: LineItem[]) {
 		if (!activeStatement || locked) return;
-		activeStatement.incomeByPerson[personId] = amount;
+		activeStatement.personalIncomes = personal;
+		activeStatement.specialIncomes = special;
 		touchStatement();
 	}
 
@@ -204,46 +206,11 @@
 		touchStatement();
 	}
 
-	function updateSpecialIncome(item: LineItem, label: string, amount: number) {
-		if (!activeStatement || locked) return;
-		item.label = label;
-		item.amount = amount;
-		touchStatement();
-	}
-
-	function removeSpecialIncome(itemId: string) {
-		if (!activeStatement || locked) return;
-		activeStatement.specialIncomes = activeStatement.specialIncomes.filter(
-			(item) => item.id !== itemId
-		);
-		editingKey = null;
-		touchStatement();
-	}
-
-	function beginAdd(mode: AddMode) {
-		editingKey = null;
-		addMode = addMode === mode ? null : mode;
+	function beginAddPerson() {
+		personEditId = null;
+		addMode = addMode === 'person' ? null : 'person';
 		addLabel = '';
-		addAmount = '';
 		formError = '';
-	}
-
-	function addSpecialIncome(event: SubmitEvent) {
-		event.preventDefault();
-		if (!activeStatement || locked) return;
-		const amount = parseMoney(addAmount);
-		if (!addLabel.trim() || amount === null || amount < 0) {
-			formError = 'Bitte Bezeichnung und einen gültigen Betrag eingeben.';
-			return;
-		}
-		const item: LineItem = {
-			id: crypto.randomUUID(),
-			label: addLabel.trim(),
-			amount
-		};
-		activeStatement.specialIncomes.push(item);
-		addMode = null;
-		touchStatement();
 	}
 
 	async function toggleFinalStatus() {
@@ -280,8 +247,6 @@
 
 		const deletedId = activeStatement.id;
 		household.statements = household.statements.filter((statement) => statement.id !== deletedId);
-		editingKey = null;
-		addMode = null;
 		scheduleSave();
 		void goto('/?ansicht=archiv');
 	}
@@ -328,7 +293,6 @@
 		for (const statement of household.statements.filter((entry) => entry.status === 'draft')) {
 			statement.personIds.push(id);
 			statement.personNames[id] = person.name;
-			statement.incomeByPerson[id] = 0;
 		}
 		addMode = null;
 		scheduleSave();
@@ -346,7 +310,7 @@
 		for (const statement of household.statements.filter((entry) => entry.status === 'draft')) {
 			statement.personIds = statement.personIds.filter((id) => id !== personId);
 			statement.tiers = tiersForPeople(statement.tiers, statement.personIds);
-			delete statement.incomeByPerson[personId];
+			statement.personalIncomes = statement.personalIncomes.filter((item) => item.personId !== personId);
 			delete statement.personNames[personId];
 		}
 		personEditId = null;
@@ -375,7 +339,6 @@
 		}
 		const statement = newStatement(newMonth, activePeople, statements[0]);
 		household.statements.push(statement);
-		addMode = null;
 		scheduleSave();
 		void goto(statementHref(statement));
 	}
@@ -384,8 +347,6 @@
 		const statementId = (event.currentTarget as HTMLSelectElement).value;
 		const statement = household?.statements.find((entry) => entry.id === statementId);
 		if (!statement) return;
-		editingKey = null;
-		addMode = null;
 		void goto(statementHref(statement));
 	}
 
@@ -442,21 +403,20 @@
 </svelte:head>
 
 <header class="topbar" inert={changingStatus}>
-	<a class="brand" href={billingHref} onclick={prepareNavigation}>
+	<a class="brand" href={billingHref}>
 		<span class="brand-mark" aria-hidden="true"></span>
 		<span>Monatsabrechnung</span>
 	</a>
 	<nav aria-label="Hauptnavigation">
-		<a class:active={view === 'billing'} href={billingHref} onclick={prepareNavigation}>
+		<a class:active={view === 'billing'} href={billingHref}>
 			Abrechnung
 		</a>
-		<a class:active={view === 'archive'} href="/?ansicht=archiv" onclick={prepareNavigation}>
+		<a class:active={view === 'archive'} href="/?ansicht=archiv">
 			Archiv
 		</a>
 		<a
 			class:active={view === 'settings'}
 			href="/?ansicht=einstellungen"
-			onclick={prepareNavigation}
 		>
 			Einstellungen
 		</a>
@@ -560,63 +520,13 @@
 			<div class="workgrid">
 				<div class="ledger-column">
 					<section class="section">
-						<div class="section-title">
-							<h2>01 — Einnahmen</h2>
-							<span>{activeStatement.personIds.length + activeStatement.specialIncomes.length} Positionen</span>
-						</div>
-						<div class="ledger">
-							{#each activeStatement.personIds as personId (personId)}
-								<LedgerRow
-									rowKey={`income-${personId}`}
-									label={personName(activeStatement, personId)}
-									hint="Einkommen"
-									amount={activeStatement.incomeByPerson[personId]}
-									disabled={locked}
-									{editingKey}
-									onOpen={openRow}
-									onSave={(_, amount) => updateIncome(personId, amount)}
-								/>
-							{/each}
-							{#each activeStatement.specialIncomes as item (item.id)}
-								<LedgerRow
-									rowKey={`special-${item.id}`}
-									label={item.label}
-									hint="Sondereinnahme"
-									amount={item.amount}
-									mode="full"
-									disabled={locked}
-									{editingKey}
-									onOpen={openRow}
-									onSave={(label, amount) => updateSpecialIncome(item, label, amount)}
-									onDelete={() => removeSpecialIncome(item.id)}
-								/>
-							{/each}
-							<div class="ledger-total">
-								<strong>Gesamteinkommen</strong><span></span><strong>{formatMoney(result.totalIncome)}</strong>
-							</div>
-						</div>
-						{#if !locked}
-							<button class="add-row" type="button" onclick={() => beginAdd('special-income')}>
-								Sondereinnahme hinzufügen
-							</button>
-							{#if addMode === 'special-income'}
-								<form class="add-editor" onsubmit={addSpecialIncome}>
-									<p class="editor-title">Neue Sondereinnahme</p>
-									<div class="editor-fields">
-										<label><span>Bezeichnung</span><input bind:value={addLabel} placeholder="z. B. Geschenk" /></label>
-										<label><span>Betrag</span><input class="money-input" bind:value={addAmount} inputmode="decimal" placeholder="0,00" /></label>
-									</div>
-									{#if formError}<p class="form-error">{formError}</p>{/if}
-									<div class="editor-actions">
-										<span></span>
-										<div class="button-group">
-											<button class="button secondary" type="button" onclick={() => (addMode = null)}>Abbrechen</button>
-											<button class="button primary-small" type="submit">Übernehmen</button>
-										</div>
-									</div>
-								</form>
-							{/if}
-						{/if}
+						<IncomeList
+							statement={activeStatement}
+							totalIncome={result.totalIncome}
+							{editingKey}
+							onOpen={openRow}
+							onChange={updateIncomes}
+						/>
 						<Contributions
 							statement={activeStatement}
 							{editingKey}
@@ -675,7 +585,7 @@
 											<div class="person-breakdown">
 												<strong>{personName(activeStatement, personId)}</strong>
 												<span>
-													{formatMoney(activeStatement.incomeByPerson[personId])} Einkommen
+													{formatMoney(result.incomeByPerson[personId])} Einkommen
 												</span>
 												{#if result.contributionsByPerson[personId]}
 													<span>+ {formatMoney(result.contributionsByPerson[personId])} zweckgebunden</span>
@@ -770,7 +680,7 @@
 				</div>
 				{#each statements as statement (statement.id)}
 					{@const archiveResult = calculateStatement(statement)}
-					<a class="archive-row" href={statementHref(statement)} onclick={prepareNavigation}>
+					<a class="archive-row" href={statementHref(statement)}>
 						<strong>{monthLabel(statement.month)}</strong>
 						<span>{formatMoney(archiveResult.totalIncome)}</span>
 						<span>{statement.tiers.some(hasPendingGoals) ? '–' : formatMoney(archiveResult.communityTotal)}</span>
@@ -790,7 +700,7 @@
 				</div>
 			</header>
 			<p class="settings-intro">
-				Neue Personen erhalten in allen offenen und zukünftigen Abrechnungen eine eigene Einkommenszeile. Du kannst ihnen Ziele zuweisen. An gleich aufgeteilten Beträgen nehmen sie automatisch teil.
+				Für neue Personen kannst du in allen offenen und zukünftigen Abrechnungen Einkommensquellen hinzufügen und persönliche Ziele festlegen. An gleich aufgeteilten Beträgen nehmen sie automatisch teil.
 			</p>
 
 			<section class="settings-section">
@@ -825,7 +735,7 @@
 						{/if}
 					{/each}
 				</div>
-				<button class="add-row" type="button" onclick={() => beginAdd('person')}>Person hinzufügen</button>
+				<button class="add-row" type="button" onclick={beginAddPerson}>Person hinzufügen</button>
 				{#if addMode === 'person'}
 					<form class="add-editor" onsubmit={addPerson}>
 						<p class="editor-title">Neue Person</p>

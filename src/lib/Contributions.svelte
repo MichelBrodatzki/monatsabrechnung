@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { formatMoney, formatMoneyInput, parseMoney } from './money';
 	import { contributionTotal, updateContribution } from './tiers';
-	import type { LineItem, Statement, Tier } from './types';
+	import type { Contribution, Statement, Tier } from './types';
 
 	let {
 		statement, editingKey, onOpen, onChange
@@ -29,15 +29,17 @@
 	let selection = $state('');
 	let label = $state('');
 	let amount = $state('');
+	let recurring = $state(false);
 	let error = $state('');
 	let destination = $derived(options.find((option) => option.key === selection)?.goal);
 	let parsed = $derived(parseMoney(amount));
 
-	function open(key: string, item?: LineItem) {
+	function open(key: string, item?: Contribution) {
 		const row = item ? 'contribution-' + item.id : 'new-contribution';
 		selection = key;
 		label = item?.label ?? '';
 		amount = item ? formatMoneyInput(item.amount) : '';
+		recurring = item?.recurring ?? false;
 		error = '';
 		onOpen(editingKey === row ? null : row);
 	}
@@ -48,12 +50,12 @@
 			error = 'Bitte ein persönliches Ziel wählen und eine Bezeichnung sowie einen positiven Betrag eingeben.';
 			return;
 		}
-		const item = { id: editing?.item.id ?? crypto.randomUUID(), label: label.trim(), amount: parsed };
+		const item = { id: editing?.item.id ?? crypto.randomUUID(), label: label.trim(), amount: parsed, recurring };
 		onChange(updateContribution(statement.tiers, item, destination));
 		onOpen(null);
 	}
 
-	function remove(item: LineItem) {
+	function remove(item: Contribution) {
 		onChange(updateContribution(statement.tiers, item));
 		onOpen(null);
 	}
@@ -71,7 +73,7 @@
 				disabled={locked} aria-expanded={editing?.item === item} onclick={() => open(option.key, item)}
 			>
 				<strong>{item.label}</strong>
-				<span class="row-hint">{option.caption}</span>
+				<span class="row-hint">{option.caption}{item.recurring ? ' · wiederkehrend' : ''}</span>
 				<span class="row-value">{formatMoney(item.amount)}</span>
 			</button>
 		{/each}
@@ -85,7 +87,7 @@
 	{#if adding || editing}
 		<form class="add-editor" onsubmit={save} oninput={() => error = ''}>
 			<p class="editor-title">{adding ? 'Neuer zweckgebundener Zuschuss' : 'Zuschuss bearbeiten'}</p>
-			<p>Der Zuschuss ist schon auf dem persönlichen Konto. Er gilt nur für dieses Ziel und diesen Monat. Beim Angleichen der persönlichen Beträge zählt er nicht mit.</p>
+			<p>Der Zuschuss ist schon auf dem persönlichen Konto. Er gilt nur für dieses Ziel. Beim Angleichen der persönlichen Beträge zählt er nicht mit.</p>
 			<div class="editor-fields">
 				<label class="destination">
 					<span>Persönliches Ziel</span>
@@ -105,6 +107,10 @@
 					<input class="money-input" bind:value={amount} required inputmode="decimal" placeholder="0,00" />
 				</label>
 			</div>
+			<label class="recurrence-choice">
+				<input type="checkbox" bind:checked={recurring} />
+				Wiederkehrend (in neue Monate übernehmen)
+			</label>
 			{#if destination && destination.amount !== null && destination.actual?.fetchedAt !== null}
 				{@const previous = editing?.option.key === selection ? editing.item.amount : 0}
 				{@const remaining = destination.amount - contributionTotal(destination) + previous - (parsed ?? 0)}

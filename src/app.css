@@ -484,6 +484,23 @@ h1 {
 	text-align: right;
 }
 
+.recurrence-choice {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 12px;
+	font-size: 12px;
+	line-height: 1.4;
+	cursor: pointer;
+}
+
+.recurrence-choice input {
+	margin: 0;
+	width: 16px;
+	height: 16px;
+	accent-color: var(--accent);
+}
+
 .editor-actions {
 	margin-top: 11px;
 	display: flex;

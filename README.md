@@ -7,7 +7,7 @@ Eine selbst hostbare SvelteKit-Webapp, die das monatliche Haushaltseinkommen nac
 ## Funktionen
 
 - Personen werden zentral unter **Einstellungen** verwaltet.
-- Einkommen pro Person und frei benennbare Sondereinnahmen.
+- Mehrere frei benennbare Einkommensquellen pro Person und Sondereinnahmen für das Gemeinschaftskonto.
 - Zweckgebundene Zuschüsse für persönliche Ziele, auch bei gemischten Actual-Prioritäten.
 - Frei sortierbare Stufen mit einem oder mehreren Zielen und optionaler Reststufe.
 - Mehrere Ziele aus einem oder verschiedenen Actual-Budgets pro Stufe.
@@ -20,7 +20,7 @@ Eine selbst hostbare SvelteKit-Webapp, die das monatliche Haushaltseinkommen nac
 
 ## Ziele nach Priorität
 
-1. Unter **Einnahmen** die Beträge der Personen eintragen. Sondereinnahmen zählen direkt zum Gemeinschaftskonto.
+1. Unter **Einnahmen → Einkommensquelle hinzufügen** eine Person auswählen, die Quelle benennen (z. B. Gehalt oder Nebenjob) und den Betrag eintragen. Für jede weitere Quelle wiederholen. Zum Ändern oder Entfernen die jeweilige Zeile anklicken. Die Summe pro Person steht unter **Überweisungen**. **Sondereinnahme hinzufügen** erfasst Geld, das direkt auf dem Gemeinschaftskonto eingeht.
 2. Unter **Ziele nach Priorität** eine Stufe anklicken oder hinzufügen. Jedes Ziel hat einen Gesamtbetrag und einen Empfänger. Möglich sind das Gemeinschaftskonto, eine einzelne Person oder eine gleichmäßige Aufteilung auf alle.
 3. Über **+ Ziel hinzufügen** weitere Ziele in derselben Stufe anlegen. Unter **Bei zu wenig Einkommen** die Verteilung für diese Stufe wählen. Das gilt für manuelle Stufen und für Actual Budget.
 4. Mit den Pfeilen die Reihenfolge festlegen. Beispielsweise kommen gemeinsame Fixkosten zuerst, dann persönliche Fixkosten, gemeinsame Wünsche, persönliche Wünsche und ETFs.
@@ -35,15 +35,17 @@ Die Empfängeroption **Gleich aufteilen** verteilt den finanzierten Betrag eines
 
 Für den Restbetrag gibt es zusätzlich die Option **Persönliche Beträge angleichen**. Damit erhalten zuerst die Personen mit den niedrigsten bisherigen Gesamtbeträgen aus dem Haushaltseinkommen Geld, bis alle gleichauf sind. Danach wird der Rest gleichmäßig verteilt. Die Reststufe zeigt den Anteil jeder Person.
 
-**Archiv → Neuen Monat anlegen** übernimmt Einkommen und Stufen aus dem neuesten Monat. Sondereinnahmen und Zuschüsse werden nicht übernommen. Änderungen im neuen Monat lassen frühere Abrechnungen unverändert.
+Für eine einmalige Zahlung wie einen Bonus wählst du beim Anlegen oder Bearbeiten der persönlichen Einkommensquelle **Einmalig (nur für diesen Monat)**. Sie zählt im aktuellen Monat ganz normal zum Einkommen der Person und ist in der Liste als **einmalig** gekennzeichnet.
+
+**Archiv → Neuen Monat anlegen** übernimmt die Stufen, wiederkehrenden Einkommensquellen und wiederkehrenden Zuschüsse aus dem neuesten Monat. Einmalige Einkommensquellen, einmalige Zuschüsse und Sondereinnahmen bleiben im bisherigen Monat. Änderungen im neuen Monat lassen frühere Abrechnungen unverändert.
 
 ### Zweckgebundene Zuschüsse
 
 Wenn du für bestimmte Ausgaben Geld direkt auf dein persönliches Konto bekommst, trage es nur als Zuschuss ein. Lass es bei deinem normalen Einkommen und den Sondereinnahmen weg.
 
 1. Lege ein festes Ziel mit dir als Empfänger an oder nutze ein vorhandenes. Bei Actual Budget können bezuschusste und andere Ausgaben dieselbe Priorität behalten.
-2. Wähle **Einnahmen → Zweckgebundenen Zuschuss hinzufügen**. Wähle das persönliche Ziel aus, gib Bezeichnung und Betrag ein und klicke auf **Übernehmen**.
-3. Unter **Ziele nach Priorität** siehst du den ursprünglichen Zielbetrag, den Zuschuss und den verbleibenden Bedarf. Du kannst mehrere Zuschüsse für dasselbe Ziel erfassen und jeden Eintrag unter **Einnahmen** ändern oder entfernen.
+2. Wähle **Einnahmen → Zweckgebundenen Zuschuss hinzufügen**. Wähle das persönliche Ziel aus und gib Bezeichnung und Betrag ein. Zuschüsse gelten standardmäßig nur für diesen Monat. Für monatliche Zahlungen aktiviere **Wiederkehrend (in neue Monate übernehmen)**. Klicke auf **Übernehmen**.
+3. Unter **Ziele nach Priorität** siehst du den ursprünglichen Zielbetrag, den Zuschuss und den verbleibenden Bedarf. Du kannst mehrere Zuschüsse für dasselbe Ziel erfassen und jeden Eintrag unter **Einnahmen** ändern oder entfernen. Wiederkehrende Zuschüsse bleiben beim Anlegen eines Monats mit demselben Ziel verknüpft.
 
 Beispiel mit 1.000 € Haushaltseinkommen und zwei Personen. Actual meldet für deine Fixkosten 300 €. Davon haben deine Eltern bereits 80 € für ein Ticket überwiesen. Für dich bleiben 220 € aus dem Einkommen zu finanzieren. Hat die andere Person ebenfalls 220 € Fixkosten und gibt es keine weiteren Ziele, bleiben 560 € Taschengeld. Mit **Persönliche Beträge angleichen** bekommt ihr davon je 280 €. Die 80 € bleiben zusätzlich für das Ticket auf deinem Konto.
 
@@ -97,7 +99,9 @@ Nutze HTTPS und schütze die App mit OIDC oder dem HTTP-Basisschutz. Alle Hausha
 
 Vorhandene Stufen behalten die anteilige Verteilung. Bisherige Actual-Verknüpfungen werden automatisch dem jeweiligen Einzelziel zugeordnet. Abgeschlossene Monate behalten die festgeschriebenen Beträge.
 
-Die App liest ältere SQLite-Daten und JSON-Sicherungen automatisch ein. Gemeinschaftskosten, persönliche Bedarfe und vorhandene Sparziele werden in dieser Reihenfolge zu Stufen. Das bisherige Taschengeld wird zur Reststufe mit der bisherigen Verteilungsmethode. Bei einem früheren Defizit zeigt die App auch im Archiv die tatsächlich finanzierbaren Beträge und den Fehlbetrag. Beim nächsten Speichern schreibt sie das neue Datenformat (Version 2).
+Die App liest ältere SQLite-Daten und JSON-Sicherungen automatisch ein. Der bisherige Monatsbetrag jeder Person wird zu einer Quelle namens **Einkommen**. In Entwürfen kannst du sie umbenennen. Beim nächsten Speichern schreibt die App das neue Datenformat (Version 3).
+
+Bei Daten aus Version 1 werden Gemeinschaftskosten, persönliche Bedarfe und vorhandene Sparziele in dieser Reihenfolge zu Stufen. Das bisherige Taschengeld wird zur Reststufe mit der bisherigen Verteilungsmethode. Bei einem früheren Defizit zeigt die App auch im Archiv die tatsächlich finanzierbaren Beträge und den Fehlbetrag.
 
 ## Lokale Entwicklung
 

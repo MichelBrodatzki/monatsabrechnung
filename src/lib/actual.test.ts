@@ -70,6 +70,19 @@ describe('Actual Budget', () => {
 		expect(restored.tiers[0].goals[0].contributions).toEqual([item]);
 	});
 
+	it('retains a recurring grant on its own goal while the new Actual amount is pending and after refresh', async () => {
+		const { state, statement } = grouped();
+		const grant = { id: 'a', label: 'Ticket', amount: 8000, recurring: true };
+		statement.tiers[0].goals[0].contributions = [grant];
+		const next = newStatement('2026-08', state.persons, statement);
+		expect(hasPendingGoals(next.tiers[0])).toBe(true);
+		expect(next.tiers[0].goals[0].contributions).toEqual([grant]);
+		expect(next.tiers[0].goals[1].contributions).toBeUndefined();
+		next.tiers = await refreshActualTiers(next, project);
+		expect(next.tiers[0].goals[0].amount).toBe(11012);
+		expect(calculateStatement(next).tiers[0].goalAmounts).toEqual([3012, 10000, 2000]);
+	});
+
 	it('shares one preview across goals and applies the tier split to their individual targets', async () => {
 		const { state, statement } = grouped();
 		const load = vi.fn(project);
@@ -77,7 +90,7 @@ describe('Actual Budget', () => {
 		expect(load).toHaveBeenCalledTimes(3);
 		expect(statement.tiers[0].goals.map((goal) => goal.amount)).toEqual([11012, 10000, 2000]);
 		expect(parseHouseholdState(state)).toEqual(state);
-		statement.incomeByPerson = { 'person-1': 11506, 'person-2': 0 };
+		statement.personalIncomes = [{ id: 'salary', personId: 'person-1', label: 'Gehalt', amount: 11506 }];
 		const result = calculateStatement(statement);
 		expect(result.tiers[0].goalAmounts).toEqual([4753, 4753, 2000]);
 		expect(result.personalTotalByPerson).toEqual({ 'person-1': 6753, 'person-2': 4753 });
@@ -110,7 +123,7 @@ describe('Actual Budget', () => {
 		expect(load).toHaveBeenCalledTimes(3);
 		expect(load).toHaveBeenCalledWith('person-1', statement.month);
 		expect(statement.tiers.map(t => t.goals[0].amount)).toEqual([11012, 10000, 2000, 8000, null]);
-		statement.incomeByPerson = { 'person-1': 21300, 'person-2': 0 };
+		statement.personalIncomes = [{ id: 'salary', personId: 'person-1', label: 'Gehalt', amount: 21300 }];
 		const result = calculateStatement(statement);
 		expect(result.tiers.map(t => t.funded)).toEqual([11012, 10000, 288, 0, 0]);
 		expect(result.personalTotalByPerson).toEqual({ 'person-1': 11300, 'person-2': 10000 });

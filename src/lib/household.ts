@@ -1,15 +1,19 @@
 import { validActualSources } from './actual';
 import { exampleTiers, personRecipient, tiersForPeople } from './tiers';
-import type { ActualSource, HouseholdState, LineItem, Person, Statement, Tier } from './types';
+import type { ActualSource, Contribution, HouseholdState, LineItem, Person, Statement, Tier } from './types';
 
-type LegacyStatement = Omit<Statement, 'tiers' | 'incomeByPerson'> & {
+type StatementV2 = Omit<Statement, 'personalIncomes'> & {
+	incomeByPerson: Record<string, number>;
+};
+
+type StatementV1 = Omit<StatementV2, 'tiers' | 'incomeByPerson'> & {
 	method: 'equal-total' | 'equal-pocket';
 	communityCost: number;
 	savings: LineItem[];
 	personValues: Record<string, { income: number; need: number }>;
 };
 
-function migrateStatement(legacy: LegacyStatement): Statement {
+function migrateStatement(legacy: StatementV1): StatementV2 {
 	const { method, communityCost, personValues, savings, ...statement } = legacy;
 	if (method !== 'equal-total' && method !== 'equal-pocket') throw new Error('Ungültige Verteilung.');
 	const tiers: Tier[] = [
@@ -47,6 +51,16 @@ function migrateStatement(legacy: LegacyStatement): Statement {
 	};
 }
 
+function migrateIncomes({ incomeByPerson, ...statement }: StatementV2): Statement {
+	return {
+		...statement,
+		// Repeated reads must produce identical IDs for the server's frozen snapshot check.
+		personalIncomes: statement.personIds.map((personId) => ({
+			id: `income-${personId}`, personId, label: 'Einkommen', amount: incomeByPerson[personId]
+		}))
+	};
+}
+
 // Earlier Actual links belonged to a tier with exactly one goal. Keep the
 // original amount and fetch time, including for disconnected, closed months.
 function migrateActualTier(tier: Tier & { actual?: ActualSource }): Tier {
@@ -73,21 +87,24 @@ function validAmounts(amounts: number[]): boolean {
 }
 
 function validStatement(statement: Statement): boolean {
-	const { personIds, personNames, incomeByPerson, specialIncomes, tiers } = statement;
+	const { personIds, personNames, personalIncomes, specialIncomes, tiers } = statement;
 	if (
 		!/^\d{4}-(0[1-9]|1[0-2])$/.test(statement.month) ||
 		!['draft', 'final'].includes(statement.status) ||
 		!Array.isArray(personIds) || !personIds.length ||
 		new Set(personIds).size !== personIds.length ||
 		!personIds.every((id) => isText(id) && id !== '__proto__' && isText(personNames[id])) ||
+		!uniqueIds(personalIncomes) || !personalIncomes.every(({ personId, label, oneTime }) =>
+			personIds.includes(personId) && isText(label) && (oneTime === undefined || typeof oneTime === 'boolean')
+		) ||
 		!uniqueIds(specialIncomes) || !specialIncomes.every((item) => isText(item.label)) ||
-		!validAmounts([...personIds.map((id) => incomeByPerson[id]), ...specialIncomes.map((item) => item.amount)]) ||
+		!validAmounts([...personalIncomes, ...specialIncomes].map((item) => item.amount)) ||
 		!uniqueIds(tiers)
 	) return false;
 
 	const recipients = new Set(['community', 'equal', ...personIds.map(personRecipient)]);
 	const targets: number[] = [];
-	const contributions: LineItem[] = [];
+	const contributions: Contribution[] = [];
 	for (const [index, tier] of tiers.entries()) {
 		if (!isText(tier.label) || !Array.isArray(tier.goals) || !tier.goals.length) return false;
 		if (tier.split !== undefined && tier.split !== 'proportional' && tier.split !== 'equal') return false;
@@ -107,34 +124,35 @@ function validStatement(statement: Statement): boolean {
 		}
 	}
 	return validAmounts(targets) && validActualSources(statement) &&
-		uniqueIds(contributions) && contributions.every((item) => isText(item.label) && item.amount > 0) &&
+		uniqueIds(contributions) && contributions.every(({ label, amount, recurring }) =>
+			isText(label) && amount > 0 && (recurring === undefined || typeof recurring === 'boolean')
+		) &&
 		validAmounts(contributions.map((item) => item.amount));
 }
 
 // SQLite and JSON backups share the same migration and validation boundary.
-// Reading old data is side-effect free. The next explicit save writes version 2.
+// Reading old data is side-effect free. The next explicit save writes version 3.
 export function parseHouseholdState(input: unknown): HouseholdState {
-	const state = input as HouseholdState | {
-		version: 1;
-		persons: HouseholdState['persons'];
-		statements: LegacyStatement[];
-	};
-	if ((state?.version !== 1 && state?.version !== 2) ||
+	const state = input as HouseholdState
+		| { version: 1; persons: Person[]; statements: StatementV1[] }
+		| { version: 2; persons: Person[]; statements: StatementV2[] };
+	if ((state?.version !== 1 && state?.version !== 2 && state?.version !== 3) ||
 		!uniqueIds(state.persons) || !state.persons.some((person) => person.active) ||
 		!state.persons.every(({ name, active }) => isText(name) && typeof active === 'boolean') ||
 		!uniqueIds(state.statements)
 	) throw new Error('Ungültiger Haushalt.');
 
-	const statements = state.version === 1
-		? state.statements.map(migrateStatement)
-		: state.statements.map((statement) => ({
-			...statement,
-			tiers: statement.tiers.map(migrateActualTier)
-		}));
+	const current = state.version === 3
+		? state.statements
+		: (state.version === 1 ? state.statements.map(migrateStatement) : state.statements).map(migrateIncomes);
+	const statements = current.map((statement) => ({
+		...statement,
+		tiers: statement.tiers.map(migrateActualTier)
+	}));
 	if (!statements.every(validStatement) ||
 		new Set(statements.map(({ month }) => month)).size !== statements.length
 	) throw new Error('Ungültige Abrechnung.');
-	return { version: 2, persons: state.persons, statements };
+	return { version: 3, persons: state.persons, statements };
 }
 
 export function newStatement(month: string, people: Person[], source?: Statement): Statement {
@@ -143,7 +161,9 @@ export function newStatement(month: string, people: Person[], source?: Statement
 	const tiers = source ? tiersForPeople(source.tiers, personIds) : exampleTiers(personIds);
 	for (const { goals } of tiers) {
 		for (const goal of goals) {
-			delete goal.contributions;
+			const recurring = goal.contributions?.filter((item) => item.recurring);
+			if (recurring?.length) goal.contributions = recurring.map((item) => ({ ...item }));
+			else delete goal.contributions;
 			if (!goal.actual) continue;
 			goal.actual.fetchedAt = null;
 			goal.amount = 0;
@@ -153,13 +173,13 @@ export function newStatement(month: string, people: Person[], source?: Statement
 		id: crypto.randomUUID(),
 		month,
 		status: 'draft',
+		personalIncomes: (source?.personalIncomes ?? [])
+			.filter(({ personId, oneTime }) => !oneTime && personIds.includes(personId))
+			.map((item) => ({ ...item })),
 		specialIncomes: [],
 		tiers,
 		personIds,
 		personNames: Object.fromEntries(people.map(({ id, name }) => [id, name])),
-		incomeByPerson: Object.fromEntries(
-			personIds.map((id) => [id, source?.incomeByPerson[id] ?? 0])
-		),
 		notes: '',
 		createdAt: now,
 		updatedAt: now

@@ -7,7 +7,7 @@ import { updateContribution } from './tiers';
 
 function legacy(method: string) {
 	const { persons, statements } = createDefaultState();
-	const { tiers, incomeByPerson, ...original } = statements[0];
+	const { tiers, personalIncomes, ...original } = statements[0];
 	return {
 		version: 1,
 		persons,
@@ -29,7 +29,7 @@ function legacy(method: string) {
 }
 
 describe('Haushaltsdaten', () => {
-	it('ordnet Zuschüsse eindeutig zu und übernimmt sie nicht in den nächsten Monat', () => {
+	it('ordnet Zuschüsse eindeutig zu und übernimmt sie standardmäßig nicht in den nächsten Monat', () => {
 		const { persons, statements: [source] } = createDefaultState();
 		const item = { id: 'ticket', label: 'Ticket', amount: 8000 };
 		const original = source.tiers;
@@ -43,6 +43,34 @@ describe('Haushaltsdaten', () => {
 		expect(next.tiers).toEqual(original);
 		expect(source.tiers[1].goals[1].contributions).toEqual([edited]);
 		expect(updateContribution(source.tiers, edited)).toEqual(original);
+	});
+
+	it('übernimmt nur wiederkehrende Zuschüsse für verbleibende Ziele und kopiert sie unabhängig', () => {
+		const state = createDefaultState();
+		const [source] = state.statements;
+		const [first, second] = source.tiers[1].goals;
+		const grant = { id: 'rent', label: 'Miete', amount: 8000, recurring: true };
+		first.contributions = [
+			grant,
+			{ id: 'books', label: 'Bücher', amount: 2000, recurring: false },
+			{ id: 'ticket', label: 'Ticket', amount: 3000 }
+		];
+		second.contributions = [{ ...grant, id: 'other' }];
+		source.status = 'final';
+		const [restored] = parseHouseholdState(JSON.parse(JSON.stringify(state))).statements;
+		const people = [state.persons[0]];
+		const next = newStatement('2026-08', people, restored);
+		const [goal] = next.tiers[1].goals;
+		expect(next.tiers[1].goals).toHaveLength(1);
+		expect(goal.contributions).toEqual([grant]);
+		expect(calculateStatement(next).contributionsByPerson).toEqual({ 'person-1': 8000 });
+		expect(calculateStatement(next).totalIncome).toBe(600000);
+		goal.contributions![0].amount = 5000;
+		const later = newStatement('2026-09', people, next);
+		expect(later.tiers[1].goals[0].contributions).toEqual([{ ...grant, amount: 5000 }]);
+		expect(restored).toEqual(source);
+		goal.contributions![0].recurring = false;
+		expect(newStatement('2026-09', people, next).tiers[1].goals[0].contributions).toBeUndefined();
 	});
 
 	it('weist ungültige, doppelte und nicht persönlichen Festzielen zugeordnete Zuschüsse zurück', () => {
@@ -62,6 +90,9 @@ describe('Haushaltsdaten', () => {
 		}
 		a.contributions = [{ ...item, label: ' ' }];
 		expect(() => parseHouseholdState(state)).toThrow();
+		a.contributions = [{ ...item }];
+		Object.assign(a.contributions[0], { recurring: 'false' });
+		expect(() => parseHouseholdState(state)).toThrow();
 		a.contributions = [item];
 		expect(parseHouseholdState(state)).toEqual(state);
 		b.contributions = [item];
@@ -71,7 +102,7 @@ describe('Haushaltsdaten', () => {
 	it('übernimmt alte Abrechnungen mit Ausgleich und unveränderten Überweisungen', () => {
 		const migrated = parseHouseholdState(legacy('equal-total'));
 		const statement = migrated.statements[0];
-		expect(migrated.version).toBe(2);
+		expect(migrated.version).toBe(3);
 		expect(statement.status).toBe('final');
 		expect(statement.tiers[2].goals.map((goal) => goal.label)).toEqual(['Fonds', 'Tagesgeld']);
 		expect(statement).not.toHaveProperty('method');
@@ -80,6 +111,78 @@ describe('Haushaltsdaten', () => {
 		expect(result.communityTransferByPerson).toEqual({ 'person-1': 293604, 'person-2': 23022 });
 		expect(result.communityTotal).toBe(316626);
 		expect(parseHouseholdState(JSON.parse(JSON.stringify(migrated)))).toEqual(migrated);
+	});
+
+	it('übernimmt Einkommen aus Version 2 bei jedem Lesen mit denselben IDs und unveränderten Beträgen', () => {
+		const { persons, statements } = createDefaultState();
+		const { personalIncomes, ...original } = statements[0];
+		const incomeByPerson = { 'person-1': 12345, 'person-2': 0 };
+		const backup = {
+			version: 2, persons,
+			statements: [{
+				...original, status: 'final', incomeByPerson,
+				specialIncomes: [{ id: 'gift', label: 'Geschenk', amount: 1200 }]
+			}]
+		};
+		const before = structuredClone(backup);
+		const migrated = parseHouseholdState(backup);
+		expect(backup).toEqual(before);
+		expect(parseHouseholdState(backup)).toEqual(migrated);
+		expect(parseHouseholdState(JSON.parse(JSON.stringify(migrated)))).toEqual(migrated);
+		const [statement] = migrated.statements;
+		expect(statement.status).toBe('final');
+		expect(statement).not.toHaveProperty('incomeByPerson');
+		expect(statement.personalIncomes).toMatchObject([
+			{ personId: 'person-1', label: 'Einkommen', amount: 12345 },
+			{ personId: 'person-2', label: 'Einkommen', amount: 0 }
+		]);
+		expect(calculateStatement(statement)).toMatchObject({ incomeByPerson, totalIncome: 13545 });
+	});
+
+	it('prüft Zuordnung, Namen, IDs und Centbeträge aller Einkommensquellen', () => {
+		const state = createDefaultState();
+		const [statement] = state.statements;
+		const [item] = statement.personalIncomes;
+		for (const change of [
+			{ personId: 'missing' }, { label: ' ' }, { id: '' }, { amount: -1 }, { amount: 0.1 }
+		]) {
+			statement.personalIncomes = [{ ...item, ...change }];
+			expect(() => parseHouseholdState(state)).toThrow();
+		}
+		statement.personalIncomes = [item, { ...item, personId: 'person-2' }];
+		expect(() => parseHouseholdState(state)).toThrow();
+		statement.personalIncomes = [{ ...item, amount: Number.MAX_SAFE_INTEGER }];
+		statement.specialIncomes = [{ id: 'extra', label: 'Bonus', amount: 1 }];
+		expect(() => parseHouseholdState(state)).toThrow();
+		statement.personalIncomes = [];
+		expect(calculateStatement(parseHouseholdState(state).statements[0]).incomeByPerson)
+			.toEqual({ 'person-1': 0, 'person-2': 0 });
+	});
+
+	it('berücksichtigt einmalige Quellen nur im aktuellen Monat, auch nach einer Wiederherstellung', () => {
+		const state = createDefaultState();
+		const [source] = state.statements;
+		source.personalIncomes.push({ id: 'bonus', personId: 'person-1', label: 'Bonus', amount: 12501 });
+		const original = calculateStatement(source);
+		source.personalIncomes[0].oneTime = false;
+		source.personalIncomes[1].oneTime = true;
+		source.personalIncomes[2].oneTime = true;
+		source.status = 'final';
+
+		const [restored] = parseHouseholdState(JSON.parse(JSON.stringify(state))).statements;
+		expect(calculateStatement(restored)).toEqual(original);
+		const next = newStatement('2026-08', state.persons, restored);
+		expect(next.personalIncomes).toEqual([source.personalIncomes[0]]);
+		expect(calculateStatement(next).incomeByPerson).toEqual({ 'person-1': 600000, 'person-2': 0 });
+		expect(restored).toEqual(source);
+	});
+
+	it('weist ungültige Kennzeichnungen für einmalige Einkommensquellen zurück', () => {
+		const state = createDefaultState();
+		for (const oneTime of ['false', 1, null]) {
+			Object.assign(state.statements[0].personalIncomes[0], { oneTime });
+			expect(() => parseHouseholdState(state)).toThrow();
+		}
 	});
 
 	it('übernimmt gleiches Taschengeld inklusive Rundungsrest', () => {
@@ -102,12 +205,16 @@ describe('Haushaltsdaten', () => {
 
 	it('kopiert nur aktive Ziele und wiederkehrende Einkommen unabhängig in neue Monate', () => {
 		const { persons, statements: [source] } = createDefaultState();
+		source.personalIncomes.push({ id: 'job', personId: 'person-1', label: 'Nebenjob', amount: 123 });
 		source.specialIncomes.push({ id: 'extra', label: 'Bonus', amount: 900 });
 		source.status = 'final';
 		const next = newStatement('2026-08', [persons[0], { ...persons[1], id: 'new' }], source);
 		expect(next.status).toBe('draft');
 		expect(next.specialIncomes).toEqual([]);
-		expect(next.incomeByPerson).toEqual({ 'person-1': source.incomeByPerson['person-1'], new: 0 });
+		expect(next.personalIncomes).toEqual([source.personalIncomes[0], source.personalIncomes[2]]);
+		expect(calculateStatement(next).incomeByPerson).toEqual({ 'person-1': 600123, new: 0 });
+		next.personalIncomes[1].amount = 0;
+		expect(source.personalIncomes[2].amount).toBe(123);
 		expect(next.tiers[1].goals).toEqual([source.tiers[1].goals[0]]);
 		expect(next.tiers.at(-1)?.goals[0].amount).toBeNull();
 		const originalAmount = source.tiers[1].goals[0].amount;

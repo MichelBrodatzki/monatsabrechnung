@@ -2,7 +2,9 @@ import { contributionTotal, incomeTarget, isRemainder } from './tiers';
 import type { CalculationResult, Statement, TierAllocation } from './types';
 
 export function calculateStatement(statement: Statement): CalculationResult {
-	const { personIds, incomeByPerson } = statement;
+	const { personIds, personalIncomes } = statement;
+	const incomeByPerson = Object.fromEntries(personIds.map((id) => [id, 0]));
+	for (const { personId, amount } of personalIncomes) incomeByPerson[personId] += amount;
 	const specialIncomeTotal = sum(statement.specialIncomes.map((item) => item.amount));
 	const totalIncome = sum(personIds.map((id) => incomeByPerson[id])) + specialIncomeTotal;
 	const personalTotalByPerson = Object.fromEntries(personIds.map((id) => [id, 0]));
@@ -48,6 +50,7 @@ export function calculateStatement(statement: Statement): CalculationResult {
 
 	return {
 		totalIncome,
+		incomeByPerson,
 		specialIncomeTotal,
 		tiers,
 		fixedTargetTotal,

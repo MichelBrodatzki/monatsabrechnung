@@ -61,10 +61,27 @@ it('does not close when the server is unreachable or a selected priority disappe
 	expect(stored.statements[0].status).toBe('draft');
 });
 
+it('saves named income sources, rejects unknown owners and protects closed income', async () => {
+	const draft = structuredClone(stored);
+	const incomes = draft.statements[0].personalIncomes;
+	incomes.push({ id: 'bonus', personId: 'person-1', label: 'Bonus', amount: 45001, oneTime: true });
+	expect((await put('', draft)).status).toBe(200);
+	expect(stored.statements[0].personalIncomes).toEqual(incomes);
+
+	const invalid = structuredClone(stored);
+	invalid.statements[0].personalIncomes[0].personId = 'missing';
+	expect((await put('', invalid)).status).toBe(400);
+	expect((await put(close)).status).toBe(200);
+	const changed = structuredClone(stored);
+	changed.statements[0].personalIncomes[0].label = 'Changed';
+	expect((await put('', changed)).status).toBe(409);
+	expect(stored.statements[0].personalIncomes).toEqual(incomes);
+});
+
 it('retains the payment alongside the full Actual target at closing and locks both', async () => {
 	const goal = stored.statements[0].tiers[0].goals[0];
 	goal.recipient = 'person:person-1';
-	goal.contributions = [{ id: 'ticket', label: 'Ticket', amount: 8000 }];
+	goal.contributions = [{ id: 'ticket', label: 'Ticket', amount: 8000, recurring: true }];
 	expect((await put(close)).status).toBe(200);
 	const frozen = stored.statements[0].tiers[0].goals[0];
 	expect(frozen.amount).toBe(20026);

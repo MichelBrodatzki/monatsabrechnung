@@ -1,4 +1,4 @@
-import type { Goal, LineItem, Recipient, Tier } from './types';
+import type { Contribution, Goal, Recipient, Tier } from './types';
 
 export function personRecipient(id: string): Recipient {
 	return `person:${id}`;
@@ -20,7 +20,7 @@ export function incomeTarget(goal: Goal): number | null {
 
 // A payment belongs to exactly one goal. Omitting the destination removes it.
 // Replace the tiers so an in-flight Actual refresh cannot overwrite the edit.
-export function updateContribution(tiers: Tier[], item: LineItem, destination?: Goal): Tier[] {
+export function updateContribution(tiers: Tier[], item: Contribution, destination?: Goal): Tier[] {
 	return tiers.map((tier) => ({
 		...tier,
 		goals: tier.goals.map((goal) => {

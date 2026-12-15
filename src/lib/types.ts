@@ -13,6 +13,13 @@ export type LineItem = {
 	amount: number;
 };
 
+export type PersonalIncome = LineItem & {
+	personId: string;
+	oneTime?: boolean;
+};
+
+export type Contribution = LineItem & { recurring?: boolean };
+
 export type Recipient = 'community' | 'equal' | 'equalize' | `person:${string}`;
 
 export type Goal = {
@@ -22,7 +29,7 @@ export type Goal = {
 	amount: number | null;
 	actual?: ActualSource;
 	// Monthly payments already received on the goal owner's personal account.
-	contributions?: LineItem[];
+	contributions?: Contribution[];
 };
 
 export type Tier = {
@@ -37,18 +44,18 @@ export type Statement = {
 	id: string;
 	month: string;
 	status: StatementStatus;
+	personalIncomes: PersonalIncome[];
 	specialIncomes: LineItem[];
 	tiers: Tier[];
 	personIds: string[];
 	personNames: Record<string, string>;
-	incomeByPerson: Record<string, number>;
 	notes: string;
 	createdAt: string;
 	updatedAt: string;
 };
 
 export type HouseholdState = {
-	version: 2;
+	version: 3;
 	persons: Person[];
 	statements: Statement[];
 };
@@ -63,6 +70,7 @@ export type TierAllocation = {
 
 export type CalculationResult = {
 	totalIncome: number;
+	incomeByPerson: Record<string, number>;
 	specialIncomeTotal: number;
 	tiers: TierAllocation[];
 	fixedTargetTotal: number;

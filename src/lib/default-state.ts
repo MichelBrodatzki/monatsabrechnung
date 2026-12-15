@@ -6,7 +6,7 @@ export function createDefaultState(): HouseholdState {
 	const personIds = ['person-1', 'person-2'];
 
 	return {
-		version: 2,
+		version: 3,
 		persons: [
 			{ id: 'person-1', name: 'Person 1', active: true, createdAt },
 			{ id: 'person-2', name: 'Person 2', active: true, createdAt }
@@ -16,11 +16,13 @@ export function createDefaultState(): HouseholdState {
 				id: 'statement-2026-07',
 				month: '2026-07',
 				status: 'draft',
+				personalIncomes: personIds.map((personId) => ({
+					id: `income-${personId}`, personId, label: 'Gehalt', amount: 600000
+				})),
 				specialIncomes: [],
 				tiers: exampleTiers(personIds, true),
 				personIds,
 				personNames: { 'person-1': 'Person 1', 'person-2': 'Person 2' },
-				incomeByPerson: { 'person-1': 600000, 'person-2': 600000 },
 				notes: '',
 				createdAt,
 				updatedAt: createdAt

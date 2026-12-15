@@ -17,7 +17,7 @@ function example(income: number) {
 		...createDefaultState().statements[0],
 		personIds: ['a', 'b'],
 		personNames: { a: 'A', b: 'B' },
-		incomeByPerson: { a: income, b: 0 },
+		personalIncomes: [{ id: 'salary', personId: 'a', label: 'Gehalt', amount: income }],
 		tiers: [
 			tier('Haushalt', goal('community', 500)),
 			tier('Bedarf', goal('person:a', 100), goal('person:b', 200)),
@@ -28,6 +28,23 @@ function example(income: number) {
 }
 
 describe('Ziele nach Priorität', () => {
+	it('summiert benannte Quellen pro Person und verbucht Sondereinnahmen direkt auf dem Gemeinschaftskonto', () => {
+		const statement = example(401);
+		statement.personalIncomes.push(
+			{ id: 'salary-b', personId: 'b', label: 'Gehalt', amount: 150 },
+			{ id: 'side-job', personId: 'a', label: 'Nebenjob', amount: 299 },
+			{ id: 'interest', personId: 'b', label: 'Zinsen', amount: 1 }
+		);
+		statement.specialIncomes = [{ id: 'gift', label: 'Geschenk', amount: 100 }];
+		const result = calculateStatement(statement);
+		expect(result.incomeByPerson).toEqual({ a: 700, b: 151 });
+		expect(result.specialIncomeTotal).toBe(100);
+		expect(result.totalIncome).toBe(951);
+		expect(result.personalTotalByPerson).toEqual({ a: 150, b: 250 });
+		expect(result.communityTransferByPerson).toEqual({ a: 550, b: -99 });
+		expect(result.communityTotal).toBe(551);
+	});
+
 	it('gleicht nur persönliche Beträge aus dem Haushaltseinkommen an', () => {
 		const statement = example(100000);
 		statement.tiers = [
@@ -171,7 +188,6 @@ describe('Ziele nach Priorität', () => {
 		const result = calculateStatement({
 			...example(income),
 			personIds: ['a', 'b', 'c'],
-			incomeByPerson: { a: income, b: 0, c: 0 },
 			tiers: [
 				tier('Bedarf', goal('person:a', 100), goal('person:b', 200), goal('person:c', 300)),
 				tier('Rest', goal('equalize', null))
