@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { remainingPriorities, selectedAmount } from './actual';
+	import { actualTarget, remainingPriorities } from './actual';
 	import { formatMoney } from './money';
 	import type { ActualPreview } from './types';
 
@@ -55,7 +55,7 @@
 		{:else}
 			<p>Für diesen Monat gibt es keine Automationen mit Priorität in den sichtbaren Ausgabenkategorien.</p>
 		{/each}
-		<div aria-live="polite">Zielbetrag <strong>{formatMoney(selectedAmount(preview, available))}</strong></div>
+		<div aria-live="polite">Zielbetrag <strong>{formatMoney(actualTarget(preview, available).amount)}</strong></div>
 	</fieldset>
 	{#if !trackRemaining && selected.length !== available.length}
 		<p class="form-error" role="alert">Einige Prioritäten fehlen in Actual. Bitte die Auswahl prüfen.</p>

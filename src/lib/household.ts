@@ -166,6 +166,7 @@ export function newStatement(month: string, people: Person[], source?: Statement
 			else delete goal.contributions;
 			if (!goal.actual) continue;
 			if (goal.actual.trackRemaining) goal.actual.priorities = [];
+			delete goal.actual.categories;
 			goal.actual.fetchedAt = null;
 			goal.amount = 0;
 		}

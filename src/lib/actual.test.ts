@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { actualTarget, hasPendingGoals, refreshActualTiers, updateRemainingGoals } from './actual';
+import { actualTarget, hasPendingGoals, refreshActualTiers, tierCategoryGroups, updateRemainingGoals } from './actual';
 import { calculateStatement } from './calculation';
 import { createDefaultState } from './default-state';
 import { newStatement, parseHouseholdState } from './household';
@@ -38,14 +38,41 @@ async function project(id: string, month: string): Promise<ActualPreview> {
 	return {
 		budget: { id, name: id }, month, fetchedAt: '2026-07-14T12:00:00.000Z',
 		priorities: [
-			{ priority: 0, amount: id === 'person-2' ? 10000 : 8000 },
-			{ priority: 1, amount: 3012 },
-			{ priority: 2, amount: 2000 }
+			{ priority: 0, amount: id === 'person-2' ? 10000 : 8000, categories: [{ group: 'Fixkosten', name: 'Strom' }] },
+			{ priority: 1, amount: 3012, categories: [{ group: 'Fixkosten', name: 'Internet' }] },
+			{ priority: 2, amount: 2000, categories: [{ group: 'Mobilität', name: 'Bahn' }] }
 		]
 	};
 }
 
 describe('Actual Budget', () => {
+	it('shows each funded category once per budget and group across a tier’s selected priorities', async () => {
+		const { statement } = grouped();
+		const [tier] = await refreshActualTiers(statement, async (id, month) => {
+			const preview = await project(id, month);
+			preview.priorities[1].categories.push({ group: 'Fixkosten', name: 'Strom' });
+			preview.priorities[2].categories.push({ group: 'Fixkosten', name: 'Strom' });
+			preview.priorities.push({ priority: 3, amount: 1, categories: [{ group: 'Anderes', name: 'Kino' }] });
+			return preview;
+		});
+		expect(tier.goals[0].actual?.categories).toHaveLength(2);
+		expect(tierCategoryGroups(tier)).toEqual([
+			{ budgetName: 'person-1', group: 'Fixkosten', names: new Set(['Strom', 'Internet']) },
+			{ budgetName: 'person-1', group: 'Mobilität', names: new Set(['Bahn']) },
+			{ budgetName: 'person-2', group: 'Fixkosten', names: new Set(['Strom']) }
+		]);
+	});
+
+	it('rejects malformed or stale category snapshots on import', () => {
+		const { state, statement } = example();
+		const source = statement.tiers[0].goals[0].actual!;
+		source.categories = [{ group: 'Fixkosten', name: 'Strom' }];
+		expect(() => parseHouseholdState(state)).toThrow();
+		source.fetchedAt = statement.createdAt;
+		Object.assign(source, { categories: [{ group: 'Fixkosten', name: 123 }] });
+		expect(() => parseHouseholdState(state)).toThrow();
+	});
+
 	it('tracks unassigned priorities per budget regardless of tier or goal order', async () => {
 		const { state, statement } = grouped();
 		const [a, b, c] = statement.tiers[0].goals;
@@ -102,9 +129,11 @@ describe('Actual Budget', () => {
 		const edited = { ...fixed, goals: [{ ...fixed.goals[0], ...actualTarget(preview, [0, 2]) }] };
 		statement.tiers = updateRemainingGoals(statement.tiers, [edited, automatic], new Map([['person-1', preview]]));
 		expect(statement.tiers[1].goals[0]).toMatchObject({ amount: 3012, actual: { priorities: [1] } });
+		expect(statement.tiers[1].goals[0].actual?.categories).toEqual([{ group: 'Fixkosten', name: 'Internet' }]);
 		expect(parseHouseholdState(state)).toEqual(state);
 		statement.tiers = updateRemainingGoals(statement.tiers, statement.tiers.slice(1));
 		expect(hasPendingGoals(statement.tiers[0])).toBe(true);
+		expect(statement.tiers[0].goals[0].actual?.categories).toBeUndefined();
 		expect(parseHouseholdState(state)).toEqual(state);
 		statement.tiers = await refreshActualTiers(statement, project);
 		expect(statement.tiers[0].goals[0]).toMatchObject({ amount: 13012, actual: { priorities: [0, 1, 2] } });
@@ -223,6 +252,8 @@ describe('Actual Budget', () => {
 		expect(load).not.toHaveBeenCalled();
 		const next = newStatement('2026-08', state.persons, restored);
 		expect(next.tiers[0].split).toBe('equal');
+		expect(tierCategoryGroups(next.tiers[0])).toEqual([]);
+		expect(tierCategoryGroups(restored.tiers[0])).toEqual(tierCategoryGroups(statement.tiers[0]));
 		expect(next.tiers[0].goals.map((goal) => goal.amount)).toEqual([0, 0, 0]);
 		expect(next.tiers[0].goals.map((goal) => goal.actual?.fetchedAt)).toEqual([null, null, null]);
 		next.tiers[0].goals[0].actual!.priorities.pop();
@@ -259,6 +290,7 @@ describe('Actual Budget', () => {
 		expect(() => parseHouseholdState(state)).toThrow();
 		last.actual!.priorities = [2];
 		last.actual!.fetchedAt = null;
+		delete last.actual!.categories;
 		expect(hasPendingGoals(tier)).toBe(true);
 		expect(() => parseHouseholdState(state)).toThrow();
 		last.amount = 0;

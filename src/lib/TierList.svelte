@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { hasPendingGoals, priorityLabel, updateRemainingGoals, type PreviewCache } from './actual';
+	import { hasActualGoals, hasPendingGoals, priorityLabel, updateRemainingGoals, type PreviewCache } from './actual';
+	import ActualCategories from './ActualCategories.svelte';
 	import { formatMoney } from './money';
 	import { contributionTotal, incomeTarget, isRemainder, moveTier, saveTier } from './tiers';
 	import TierEditor from './TierEditor.svelte';
@@ -143,6 +144,9 @@
 						</svg>
 					{/if}
 				</button>
+				{#if hasActualGoals(tier)}
+					<ActualCategories {tier} {locked} />
+				{/if}
 				{#if !locked && !isRemainder(tier)}
 					<div class="reorder">
 						<button type="button" disabled={index === 0}
@@ -183,6 +187,7 @@
 	}
 	.tier {
 		--status: var(--accent);
+		position: relative;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 32px;
 		align-items: center;

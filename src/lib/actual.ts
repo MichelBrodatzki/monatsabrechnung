@@ -1,4 +1,4 @@
-import type { ActualPreview, ActualSource, Statement, Tier } from './types';
+import type { ActualCategory, ActualPreview, ActualSource, Statement, Tier } from './types';
 
 export class ActualError extends Error {}
 
@@ -31,6 +31,12 @@ export function validActualSources(statement: Statement): boolean {
 				if (tracking.has(actual.budgetId)) return false;
 				tracking.add(actual.budgetId);
 			}
+			if (actual.categories !== undefined && (
+				actual.fetchedAt === null || !Array.isArray(actual.categories) ||
+				!actual.categories.every((category) =>
+					typeof category?.group === 'string' && typeof category.name === 'string'
+				)
+			)) return false;
 			if (actual.fetchedAt === null) {
 				if (statement.status === 'final' || amount !== 0) return false;
 			} else if (typeof actual.fetchedAt !== 'string' || !Number.isFinite(Date.parse(actual.fetchedAt))) {
@@ -46,30 +52,45 @@ export function validActualSources(statement: Statement): boolean {
 	return true;
 }
 
-export function selectedAmount(preview: ActualPreview, priorities: number[]): number {
-	let total = 0;
+export function actualTarget(preview: ActualPreview, priorities: number[], trackRemaining = false) {
+	let amount = 0;
+	const categories = new Map<string, ActualCategory>();
 	for (const priority of priorities) {
 		const row = preview.priorities.find((item) => item.priority === priority);
 		if (!row) {
 			throw new ActualError(`„${preview.budget.name}“ hat keine Automationen mit Priorität ${priority}. Bitte die Stufe bearbeiten.`);
 		}
-		total += row.amount;
-		if (!Number.isSafeInteger(total) || row.amount < 0) throw new ActualError('Ungültiger Zielbetrag.');
+		amount += row.amount;
+		if (!Number.isSafeInteger(amount) || row.amount < 0) throw new ActualError('Ungültiger Zielbetrag.');
+		for (const category of row.categories) {
+			categories.set(JSON.stringify([category.group, category.name]), category);
+		}
 	}
-	return total;
-}
-
-export function actualTarget(preview: ActualPreview, priorities: number[], trackRemaining = false) {
 	return {
-		amount: selectedAmount(preview, priorities),
+		amount,
 		actual: {
 			budgetId: preview.budget.id,
 			budgetName: preview.budget.name,
 			...(trackRemaining && { trackRemaining }),
 			priorities,
+			categories: [...categories.values()],
 			fetchedAt: preview.fetchedAt
 		}
 	};
+}
+
+// A category can receive money from several priorities, even across goals.
+export function tierCategoryGroups(tier: Tier) {
+	const sources = tier.goals.flatMap(({ actual }) => actual ? [actual] : []);
+	const groups = [];
+	for (const budget of Map.groupBy(sources, (source) => source.budgetId).values()) {
+		const categories = budget.flatMap((source) => source.categories ?? []);
+		for (const [group, entries] of Map.groupBy(categories, (category) => category.group)) {
+			const names = new Set(entries.map((category) => category.name));
+			groups.push({ budgetName: budget[0].budgetName, group, names });
+		}
+	}
+	return groups;
 }
 
 export function priorityLabel({ trackRemaining, priorities, fetchedAt }: ActualSource): string {
@@ -114,7 +135,8 @@ export function updateRemainingGoals(
 			if (typeof preview === 'object') return { ...goal, ...remainingTarget(preview, assigned) };
 			const before = explicitPriorities(previous, actual.budgetId);
 			if (before.size === assigned.size && [...before].every((p) => assigned.has(p))) return goal;
-			return { ...goal, amount: 0, actual: { ...actual, priorities: [], fetchedAt: null } };
+			const { categories, ...source } = actual;
+			return { ...goal, amount: 0, actual: { ...source, priorities: [], fetchedAt: null } };
 		});
 		return { ...tier, goals };
 	});

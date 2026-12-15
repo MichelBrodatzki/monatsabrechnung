@@ -89,6 +89,7 @@
 				const previous = original[i].goals[j];
 				return goal.actual && (!previous.actual?.fetchedAt ||
 					previous.amount !== goal.amount || previous.actual.budgetName !== goal.actual.budgetName ||
+					JSON.stringify(previous.actual.categories) !== JSON.stringify(goal.actual.categories) ||
 					previous.actual.priorities.join() !== goal.actual.priorities.join());
 			}));
 			if (changed) {

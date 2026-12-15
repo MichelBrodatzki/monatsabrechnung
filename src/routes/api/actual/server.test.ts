@@ -17,7 +17,7 @@ const home = { syncId: 'home', name: 'Haushalt', apiKey: 'secret-key', encryptio
 const personal = { syncId: 'a', name: 'Anna', apiKey: 'another-key' };
 const saved = { id: 'b', name: 'Ben' };
 const previous = { id: 'home', name: 'Altes Budget' };
-const priorities = [{ priority: 0, amount: 12500 }];
+const priorities = [{ priority: 0, amount: 12500, categories: [{ group: 'Wohnen', name: 'Strom' }] }];
 const send = vi.fn();
 
 beforeEach(() => {

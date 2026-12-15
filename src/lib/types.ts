@@ -94,6 +94,11 @@ export type ActualSettings = {
 	budgets: (ActualBudget & { readOnly?: boolean })[];
 };
 
+export type ActualCategory = {
+	group: string;
+	name: string;
+};
+
 export type ActualSource = {
 	budgetId: string;
 	budgetName: string;
@@ -101,11 +106,13 @@ export type ActualSource = {
 	trackRemaining?: boolean;
 	priorities: number[];
 	fetchedAt: string | null;
+	// Absent while pending and in snapshots from before category previews.
+	categories?: ActualCategory[];
 };
 
 export type ActualPreview = {
 	budget: ActualBudget;
 	month: string;
 	fetchedAt: string;
-	priorities: { priority: number; amount: number }[];
+	priorities: { priority: number; amount: number; categories: ActualCategory[] }[];
 };

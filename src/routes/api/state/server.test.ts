@@ -24,7 +24,10 @@ beforeEach(() => {
 		budget: { id: 'home', name: 'Haushalt' },
 		month: statement.month,
 		fetchedAt: '2026-07-26T14:00:00Z',
-		priorities: [{ priority: 0, amount: 15000 }, { priority: 1, amount: 5026 }]
+		priorities: [
+			{ priority: 0, amount: 15000, categories: [{ group: 'Wohnen', name: 'Strom' }] },
+			{ priority: 1, amount: 5026, categories: [{ group: 'Wohnen', name: 'Internet' }] }
+		]
 	});
 });
 
@@ -40,6 +43,9 @@ it('fetches the closing amount on the server, then protects it from stale autosa
 	const frozen = stored.statements[0];
 	expect(frozen.status).toBe('final');
 	expect(frozen.tiers[0].goals[0].amount).toBe(20026);
+	expect(frozen.tiers[0].goals[0].actual?.categories).toEqual([
+		{ group: 'Wohnen', name: 'Strom' }, { group: 'Wohnen', name: 'Internet' }
+	]);
 	expect((await put('', draft)).status).toBe(409);
 	const edited = structuredClone(stored);
 	edited.statements[0].tiers[0].goals[0].amount = 0;
@@ -74,7 +80,9 @@ it('includes a newly added P6 in the remaining goal at close and freezes the res
 	};
 	vi.mocked(loadPreview).mockResolvedValueOnce({
 		budget: { id: 'home', name: 'Haushalt' }, month: statement.month, fetchedAt: statement.createdAt,
-		priorities: Array.from({ length: 7 }, (_, priority) => ({ priority, amount: (priority + 1) * 100 }))
+		priorities: Array.from({ length: 7 }, (_, priority) => ({
+			priority, amount: (priority + 1) * 100, categories: [{ group: 'Test', name: `P${priority}` }]
+		}))
 	});
 	expect((await put(close)).status).toBe(200);
 	const frozen = stored.statements[0];

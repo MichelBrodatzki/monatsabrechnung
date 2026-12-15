@@ -29,13 +29,19 @@ export async function projectPriorities(engine, month) {
 				month, categoryId: category.id, templates
 			});
 			if (errors.length || perTemplate.length !== templates.length) throw new Error();
+			const funded = new Set();
 			for (const { index, priority } of rows) {
 				const cents = perTemplate[index];
-				const total = (totals.get(priority) ?? 0) + cents;
-				if (!Number.isSafeInteger(cents) || cents < 0 || !Number.isSafeInteger(total)) throw new Error();
-				totals.set(priority, total);
+				const row = totals.get(priority) ?? { priority, amount: 0, categories: [] };
+				row.amount += cents;
+				if (!Number.isSafeInteger(cents) || cents < 0 || !Number.isSafeInteger(row.amount)) throw new Error();
+				totals.set(priority, row);
+				if (cents > 0) funded.add(priority);
+			}
+			for (const priority of funded) {
+				totals.get(priority).categories.push({ group: group.name, name: category.name });
 			}
 		}
 	}
-	return [...totals].sort(([a], [b]) => a - b).map(([priority, amount]) => ({ priority, amount }));
+	return [...totals.values()].sort((a, b) => a.priority - b.priority);
 }

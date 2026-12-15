@@ -57,6 +57,8 @@ Der Server lauscht standardmäßig auf Port 3000. Für Actual Budget muss das Ve
 
 Die App verwendet die monatliche Vorschau der [Budgetautomationen](https://actualbudget.org/docs/experimental/budget-automation/). Sie nimmt keine Budgetierungen in Actual vor. Alternativ kannst du mit `ACTUAL_BUDGETS_JSON` schreibgeschützte Verbindungen vorgeben. Ein Beispiel steht in `.env.example`.
 
+Bewege den Mauszeiger über das Listensymbol unter der Stufennummer oder tippe darauf. Du siehst nach Budget und Kategoriegruppe geordnet, für welche Kategorien die Automationen dieser Stufe im gewählten Monat Geld vorsehen. Beim Abschließen speichert die App die Liste zusammen mit den Zielbeträgen.
+
 Mit **Alle übrigen Prioritäten verfolgen** übernimmt ein Ziel alle Prioritäten, die du in diesem Budget keinem anderen Ziel zugeordnet hast. Das geht pro Budget und Monat für ein Ziel. Sind P0 bis P2 schon vergeben, übernimmt das Ziel beispielsweise P3 bis P5. Kommt P6 hinzu, berücksichtigt die App sie beim nächsten Aktualisieren oder spätestens beim Abschließen des Monats. Danach bleiben die Prioritäten und Beträge für diesen Monat festgeschrieben.
 
 ## OIDC-Anmeldung
