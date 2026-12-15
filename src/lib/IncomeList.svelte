@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { formatMoney, formatMoneyInput, parseMoney } from './money';
+	import { personRecipient } from './tiers';
 	import type { LineItem, PersonalIncome, Statement } from './types';
 
 	let {
@@ -16,34 +17,35 @@
 	let personal = $derived(statement.personalIncomes);
 	let special = $derived(statement.specialIncomes);
 	let count = $derived(personal.length + special.length);
-	let personId = $state('');
+	let recipient = $state('');
+	let isSpecial = $derived(recipient === 'community');
 	let label = $state('');
 	let amount = $state('');
 	let oneTime = $state(false);
 	let error = $state('');
 
 	function open(key: string, item?: LineItem, owner?: string, isOneTime = false) {
-		personId = owner ?? (statement.personIds.length === 1 ? statement.personIds[0] : '');
+		if (item) recipient = owner ? personRecipient(owner) : 'community';
+		else recipient = statement.personIds.length === 1 ? personRecipient(statement.personIds[0]) : '';
 		label = item?.label ?? '';
 		amount = item ? formatMoneyInput(item.amount) : '';
-		oneTime = isOneTime;
+		oneTime = isOneTime || (!!item && !owner);
 		error = '';
 		onOpen(editingKey === key ? null : key);
 	}
 
-	function saveItem<T extends LineItem>(items: T[], item: T): T[] {
-		const next = [...items];
-		const index = next.findIndex((entry) => entry.id === item.id);
-		if (index === -1) next.push(item);
-		else next[index] = item;
-		return next;
+	function updateItems<T extends LineItem>(items: T[], previous?: LineItem, item?: T): T[] {
+		const index = items.findIndex((entry) => entry === previous);
+		if (index === -1) return item ? [...items, item] : items;
+		return item ? items.with(index, item) : items.toSpliced(index, 1);
 	}
 
-	function save(event: SubmitEvent, isPersonal: boolean, previous?: LineItem) {
+	function save(event: SubmitEvent, previous?: LineItem) {
 		event.preventDefault();
 		const parsed = parseMoney(amount);
-		if (isPersonal && !statement.personIds.includes(personId)) {
-			error = 'Bitte eine Person auswählen.';
+		const personId = statement.personIds.find((id) => personRecipient(id) === recipient);
+		if (!personId && !isSpecial) {
+			error = 'Bitte eine Person oder das Gemeinschaftskonto auswählen.';
 			return;
 		}
 		if (!label.trim() || parsed === null) {
@@ -54,48 +56,49 @@
 			error = 'Das Gesamteinkommen ist zu hoch.';
 			return;
 		}
-		const item = { id: previous?.id ?? crypto.randomUUID(), label: label.trim(), amount: parsed };
-		if (isPersonal) onChange(saveItem(personal, { ...item, personId, oneTime }), special);
-		else onChange(personal, saveItem(special, item));
+		const destination: LineItem[] = personId ? personal : special;
+		const id = previous && destination.includes(previous) ? previous.id : crypto.randomUUID();
+		const item = { id, label: label.trim(), amount: parsed };
+		onChange(
+			updateItems(personal, previous, personId ? { ...item, personId, oneTime } : undefined),
+			updateItems(special, previous, isSpecial ? item : undefined)
+		);
 		onOpen(null);
 	}
 
-	function remove(isPersonal: boolean, id: string) {
-		if (isPersonal) onChange(personal.filter((item) => item.id !== id), special);
-		else onChange(personal, special.filter((item) => item.id !== id));
+	function remove(item: LineItem) {
+		onChange(updateItems(personal, item), updateItems(special, item));
 		onOpen(null);
 	}
 </script>
 
-{#snippet editor(isPersonal: boolean, item?: LineItem)}
-	{@const kind = isPersonal ? 'Einkommensquelle' : 'Sondereinnahme'}
-	<form class="row-editor" onsubmit={(event) => save(event, isPersonal, item)} oninput={() => error = ''}>
+{#snippet editor(item?: LineItem)}
+	{@const kind = isSpecial ? 'Sondereinnahme' : 'Einkommensquelle'}
+	<form class="row-editor" onsubmit={(event) => save(event, item)} oninput={() => error = ''}>
 		<p class="editor-title">{item ? `${kind} bearbeiten` : `Neue ${kind}`}</p>
-		{#if !isPersonal}
-			<p class="locked-description">Die Sondereinnahme zählt nur für diesen Monat und geht direkt aufs Gemeinschaftskonto.</p>
-		{/if}
 		<div class="editor-fields">
-			{#if isPersonal}
-				<label class="owner">
-					<span>Person</span>
-					<select bind:value={personId} required>
-						<option value="" disabled>Person auswählen</option>
-						{#each statement.personIds as id (id)}
-							<option value={id}>{statement.personNames[id]}</option>
-						{/each}
-					</select>
-				</label>
-			{/if}
+			<label class="owner">
+				<span>Person</span>
+				<select bind:value={recipient} required>
+					<option value="" disabled>Person auswählen</option>
+					{#each statement.personIds as id (id)}
+						<option value={personRecipient(id)}>{statement.personNames[id]}</option>
+					{/each}
+					<option value="community">Gemeinschaftskonto</option>
+				</select>
+			</label>
 			<label>
 				<span>Bezeichnung</span>
-				<input bind:value={label} required placeholder={isPersonal ? 'z. B. Gehalt, Nebenjob' : 'z. B. Geschenk'} />
+				<input bind:value={label} required placeholder={isSpecial ? 'z. B. Geschenk' : 'z. B. Gehalt, Nebenjob'} />
 			</label>
 			<label>
 				<span>Betrag (€)</span>
 				<input class="money-input" bind:value={amount} required inputmode="decimal" placeholder="0,00" />
 			</label>
 		</div>
-		{#if isPersonal}
+		{#if isSpecial}
+			<p class="locked-description">Die Sondereinnahme zählt nur für diesen Monat und geht direkt aufs Gemeinschaftskonto.</p>
+		{:else}
 			<label class="recurrence-choice">
 				<input type="checkbox" bind:checked={oneTime} />
 				Einmalig (nur für diesen Monat)
@@ -104,7 +107,7 @@
 		{#if error}<p class="form-error" role="alert">{error}</p>{/if}
 		<div class="editor-actions">
 			{#if item}
-				<button class="text-danger" type="button" onclick={() => remove(isPersonal, item.id)}>{kind} entfernen</button>
+				<button class="text-danger" type="button" onclick={() => remove(item)}>{kind} entfernen</button>
 			{:else}
 				<span></span>
 			{/if}
@@ -130,7 +133,7 @@
 		<span class="row-value">{formatMoney(item.amount)}</span>
 	</button>
 	{#if editing}
-		{@render editor(!!owner, item)}
+		{@render editor(item)}
 	{/if}
 {/snippet}
 
@@ -156,13 +159,7 @@
 		Einkommensquelle hinzufügen
 	</button>
 	{#if editingKey === 'new-income'}
-		{@render editor(true)}
-	{/if}
-	<button class="add-row" type="button" aria-expanded={editingKey === 'new-special'} onclick={() => open('new-special')}>
-		Sondereinnahme hinzufügen
-	</button>
-	{#if editingKey === 'new-special'}
-		{@render editor(false)}
+		{@render editor()}
 	{/if}
 {/if}
 
@@ -170,6 +167,10 @@
 	.owner {
 		grid-column: 1 / -1;
 		min-width: 0;
+	}
+	.locked-description {
+		margin: 12px 0 0;
+		font-size: 12px;
 	}
 	.ledger-row strong, .row-hint {
 		overflow-wrap: anywhere;

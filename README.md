@@ -20,7 +20,7 @@ Eine selbst hostbare SvelteKit-Webapp, die das monatliche Haushaltseinkommen nac
 
 ## Ziele nach Priorität
 
-1. Unter **Einnahmen → Einkommensquelle hinzufügen** eine Person auswählen, die Quelle benennen (z. B. Gehalt oder Nebenjob) und den Betrag eintragen. Für jede weitere Quelle wiederholen. Zum Ändern oder Entfernen die jeweilige Zeile anklicken. Die Summe pro Person steht unter **Überweisungen**. **Sondereinnahme hinzufügen** erfasst Geld, das direkt auf dem Gemeinschaftskonto eingeht.
+1. Unter **Einnahmen → Einkommensquelle hinzufügen** im Feld **Person** eine Person oder das **Gemeinschaftskonto** auswählen, die Quelle benennen und den Betrag eintragen. Zahlungen auf das Gemeinschaftskonto zählen als Sondereinnahmen nur für diesen Monat. Zum Ändern oder Entfernen die jeweilige Zeile anklicken. Die Summe pro Person steht unter **Überweisungen**.
 2. Unter **Ziele nach Priorität** eine Stufe anklicken oder hinzufügen. Jedes Ziel hat einen Gesamtbetrag und einen Empfänger. Möglich sind das Gemeinschaftskonto, eine einzelne Person oder eine gleichmäßige Aufteilung auf alle.
 3. Über **+ Ziel hinzufügen** weitere Ziele in derselben Stufe anlegen. Unter **Bei zu wenig Einkommen** die Verteilung für diese Stufe wählen. Das gilt für manuelle Stufen und für Actual Budget.
 4. Mit den Pfeilen die Reihenfolge festlegen. Beispielsweise kommen gemeinsame Fixkosten zuerst, dann persönliche Fixkosten, gemeinsame Wünsche, persönliche Wünsche und ETFs.
