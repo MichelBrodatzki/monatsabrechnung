@@ -165,6 +165,7 @@ export function newStatement(month: string, people: Person[], source?: Statement
 			if (recurring?.length) goal.contributions = recurring.map((item) => ({ ...item }));
 			else delete goal.contributions;
 			if (!goal.actual) continue;
+			if (goal.actual.trackRemaining) goal.actual.priorities = [];
 			goal.actual.fetchedAt = null;
 			goal.amount = 0;
 		}

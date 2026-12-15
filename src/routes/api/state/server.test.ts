@@ -61,6 +61,34 @@ it('does not close when the server is unreachable or a selected priority disappe
 	expect(stored.statements[0].status).toBe('draft');
 });
 
+it('includes a newly added P6 in the remaining goal at close and freezes the resolved priorities', async () => {
+	const statement = stored.statements[0];
+	const tier = statement.tiers[0];
+	const source = tier.goals[0].actual!;
+	tier.goals = [0, 1, 2].map((priority) => ({
+		...tier.goals[0], actual: { ...source, priorities: [priority] }
+	}));
+	statement.tiers[2].goals[0] = {
+		label: 'Übrige', recipient: 'community', amount: 1500,
+		actual: { ...source, priorities: [3, 4, 5], trackRemaining: true }
+	};
+	vi.mocked(loadPreview).mockResolvedValueOnce({
+		budget: { id: 'home', name: 'Haushalt' }, month: statement.month, fetchedAt: statement.createdAt,
+		priorities: Array.from({ length: 7 }, (_, priority) => ({ priority, amount: (priority + 1) * 100 }))
+	});
+	expect((await put(close)).status).toBe(200);
+	const frozen = stored.statements[0];
+	expect(frozen.status).toBe('final');
+	expect(frozen.tiers[0].goals.map((goal) => goal.amount)).toEqual([100, 200, 300]);
+	expect(frozen.tiers[2].goals[0]).toMatchObject({
+		amount: 2200, actual: { trackRemaining: true, priorities: [3, 4, 5, 6] }
+	});
+	const changed = structuredClone(stored);
+	changed.statements[0].tiers[2].goals[0].actual!.priorities.pop();
+	expect((await put('', changed)).status).toBe(409);
+	expect(loadPreview).toHaveBeenCalledTimes(1);
+});
+
 it('saves named income sources, rejects unknown owners and protects closed income', async () => {
 	const draft = structuredClone(stored);
 	const incomes = draft.statements[0].personalIncomes;

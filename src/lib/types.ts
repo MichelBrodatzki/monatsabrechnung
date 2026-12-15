@@ -97,6 +97,8 @@ export type ActualSettings = {
 export type ActualSource = {
 	budgetId: string;
 	budgetName: string;
+	// With automatic tracking, priorities is the last resolved monthly snapshot.
+	trackRemaining?: boolean;
 	priorities: number[];
 	fetchedAt: string | null;
 };

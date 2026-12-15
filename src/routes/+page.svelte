@@ -3,7 +3,7 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ActualSettings from '$lib/ActualSettings.svelte';
-	import { hasActualGoals, hasPendingGoals, refreshActualTiers } from '$lib/actual';
+	import { hasActualGoals, hasPendingGoals, refreshActualTiers, updateRemainingGoals } from '$lib/actual';
 	import { previewBudget } from '$lib/actual-client';
 	import Contributions from '$lib/Contributions.svelte';
 	import IncomeList from '$lib/IncomeList.svelte';
@@ -88,7 +88,8 @@
 			const changed = tiers.some((tier, i) => tier.goals.some((goal, j) => {
 				const previous = original[i].goals[j];
 				return goal.actual && (!previous.actual?.fetchedAt ||
-					previous.amount !== goal.amount || previous.actual.budgetName !== goal.actual.budgetName);
+					previous.amount !== goal.amount || previous.actual.budgetName !== goal.actual.budgetName ||
+					previous.actual.priorities.join() !== goal.actual.priorities.join());
 			}));
 			if (changed) {
 				statement.tiers = tiers;
@@ -204,6 +205,7 @@
 		if (!activeStatement || locked) return;
 		activeStatement.tiers = tiers;
 		touchStatement();
+		if (!refreshing && tiers.some(hasPendingGoals)) void refreshDraft();
 	}
 
 	function beginAddPerson() {
@@ -309,7 +311,7 @@
 		person.active = false;
 		for (const statement of household.statements.filter((entry) => entry.status === 'draft')) {
 			statement.personIds = statement.personIds.filter((id) => id !== personId);
-			statement.tiers = tiersForPeople(statement.tiers, statement.personIds);
+			statement.tiers = updateRemainingGoals(statement.tiers, tiersForPeople(statement.tiers, statement.personIds));
 			statement.personalIncomes = statement.personalIncomes.filter((item) => item.personId !== personId);
 			delete statement.personNames[personId];
 		}

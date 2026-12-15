@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { hasPendingGoals } from './actual';
+	import { hasPendingGoals, priorityLabel, updateRemainingGoals, type PreviewCache } from './actual';
 	import { formatMoney } from './money';
 	import { contributionTotal, incomeTarget, isRemainder, moveTier, saveTier } from './tiers';
 	import TierEditor from './TierEditor.svelte';
@@ -31,15 +31,15 @@
 		return goal.label ? `${goal.label} · ${recipient}` : recipient;
 	}
 
-	function save(tier: Tier) {
-		onChange(saveTier(tiers, tier));
+	function save(tier: Tier, previews: PreviewCache) {
+		onChange(updateRemainingGoals(tiers, saveTier(tiers, tier), previews));
 		onOpen(null);
 	}
 
 	function remove(tier: Tier) {
 		const contents = tier.goals.some(contributionTotal) ? 'Zielen und Zuschüssen' : 'Zielen';
 		if (confirm(`Stufe „${tier.label}“ mit allen ${contents} löschen?`)) {
-			onChange(tiers.filter((entry) => entry.id !== tier.id));
+			onChange(updateRemainingGoals(tiers, tiers.filter((entry) => entry.id !== tier.id)));
 			onOpen(null);
 		}
 	}
@@ -114,7 +114,7 @@
 							{/if}
 							{#if goal.actual}
 								<span class="line goal source">
-									<span>Actual · {goal.actual.budgetName} · {goal.actual.priorities.length === 1 ? 'Priorität' : 'Prioritäten'} {goal.actual.priorities.join(', ')}</span>
+									<span>Actual · {goal.actual.budgetName} · {priorityLabel(goal.actual)}</span>
 									{#if locked}<span>Festgeschrieben</span>{/if}
 								</span>
 							{/if}

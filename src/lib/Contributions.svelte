@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { priorityLabel } from './actual';
 	import { formatMoney, formatMoneyInput, parseMoney } from './money';
 	import { contributionTotal, updateContribution } from './tiers';
 	import type { Contribution, Statement, Tier } from './types';
@@ -18,7 +19,7 @@
 		const person = statement.personNames[goal.recipient.slice('person:'.length)];
 		const name = goal.label || (tier.goals.length > 1 ? `Ziel ${index + 1}` : '');
 		const caption = [person, tier.label, name].filter(Boolean).join(' · ');
-		const source = goal.actual ? ` · ${goal.actual.budgetName} · Prio ${goal.actual.priorities.join(', ')}` : '';
+		const source = goal.actual ? ` · ${goal.actual.budgetName} · ${priorityLabel(goal.actual)}` : '';
 		return [{ key: `${tier.id}:${index}`, goal, caption, source }];
 	})));
 	let entries = $derived(options.flatMap((option) =>

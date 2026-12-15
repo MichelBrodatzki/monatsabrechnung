@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { hasPendingGoals, refreshActualTiers } from './actual';
+import { actualTarget, hasPendingGoals, refreshActualTiers, updateRemainingGoals } from './actual';
 import { calculateStatement } from './calculation';
 import { createDefaultState } from './default-state';
 import { newStatement, parseHouseholdState } from './household';
@@ -46,6 +46,90 @@ async function project(id: string, month: string): Promise<ActualPreview> {
 }
 
 describe('Actual Budget', () => {
+	it('tracks unassigned priorities per budget regardless of tier or goal order', async () => {
+		const { state, statement } = grouped();
+		const [a, b, c] = statement.tiers[0].goals;
+		a.actual = { ...a.actual!, trackRemaining: true, priorities: [] };
+		b.actual = { ...b.actual!, trackRemaining: true, priorities: [] };
+		const extra: Tier = {
+			id: 'later', label: 'Later',
+			goals: [{ ...c, actual: { ...c.actual!, priorities: [0] } }]
+		};
+		statement.tiers.splice(1, 0, extra);
+		const load = vi.fn(project);
+		statement.tiers = await refreshActualTiers(statement, load);
+		expect(load).toHaveBeenCalledTimes(3);
+		expect(statement.tiers[0].goals).toMatchObject([
+			{ amount: 3012, actual: { trackRemaining: true, priorities: [1] } },
+			{ amount: 15012, actual: { trackRemaining: true, priorities: [0, 1, 2] } },
+			{ amount: 2000, actual: { priorities: [2] } }
+		]);
+		expect(parseHouseholdState(state)).toEqual(state);
+	});
+
+	it('allows no matches, drops vanished priorities and carries only the rule into a new month', async () => {
+		const { state, statement } = example();
+		const goal = statement.tiers[2].goals[0];
+		goal.actual = { ...goal.actual!, trackRemaining: true, priorities: [] };
+		statement.tiers = await refreshActualTiers(statement, project);
+		expect(statement.tiers[2].goals[0].actual?.priorities).toEqual([2]);
+		statement.tiers = await refreshActualTiers(statement, async (id, month) => {
+			const preview = await project(id, month);
+			preview.priorities.pop();
+			return preview;
+		});
+		expect(statement.tiers[2].goals[0]).toMatchObject({ amount: 0, actual: { priorities: [] } });
+		expect(hasPendingGoals(statement.tiers[2])).toBe(false);
+		statement.status = 'final';
+		expect(parseHouseholdState(state)).toEqual(state);
+		const next = newStatement('2026-08', state.persons, statement);
+		next.tiers = await refreshActualTiers(next, project);
+		expect(next.tiers[2].goals[0]).toMatchObject({ amount: 2000, actual: { priorities: [2], trackRemaining: true } });
+		next.status = 'final';
+		const later = newStatement('2026-09', state.persons, next);
+		expect(later.tiers[2].goals[0]).toMatchObject({
+			amount: 0, actual: { priorities: [], fetchedAt: null, trackRemaining: true }
+		});
+		expect(next.tiers[2].goals[0].actual?.priorities).toEqual([2]);
+	});
+
+	it('moves priorities to and from explicit goals without double counting between saves', async () => {
+		const { state, statement } = example();
+		const preview = await project('person-1', statement.month);
+		const [fixed, , automatic] = statement.tiers;
+		Object.assign(fixed.goals[0], actualTarget(preview, [0]));
+		Object.assign(automatic.goals[0], actualTarget(preview, [1, 2], true));
+		const edited = { ...fixed, goals: [{ ...fixed.goals[0], ...actualTarget(preview, [0, 2]) }] };
+		statement.tiers = updateRemainingGoals(statement.tiers, [edited, automatic], new Map([['person-1', preview]]));
+		expect(statement.tiers[1].goals[0]).toMatchObject({ amount: 3012, actual: { priorities: [1] } });
+		expect(parseHouseholdState(state)).toEqual(state);
+		statement.tiers = updateRemainingGoals(statement.tiers, statement.tiers.slice(1));
+		expect(hasPendingGoals(statement.tiers[0])).toBe(true);
+		expect(parseHouseholdState(state)).toEqual(state);
+		statement.tiers = await refreshActualTiers(statement, project);
+		expect(statement.tiers[0].goals[0]).toMatchObject({ amount: 13012, actual: { priorities: [0, 1, 2] } });
+	});
+
+	it('rejects duplicate tracking rules per budget, overlapping snapshots and malformed rules', () => {
+		const { state, statement } = example();
+		const first = statement.tiers[0].goals[0];
+		const other = statement.tiers[2].goals[0];
+		other.actual = { ...other.actual!, priorities: [], trackRemaining: true };
+		expect(parseHouseholdState(state)).toEqual(state);
+		first.actual!.trackRemaining = true;
+		expect(() => parseHouseholdState(state)).toThrow();
+		delete first.actual!.trackRemaining;
+		other.actual.priorities = [1];
+		expect(() => parseHouseholdState(state)).toThrow();
+		other.actual.priorities = [];
+		other.actual.fetchedAt = statement.createdAt;
+		other.amount = 123;
+		expect(() => parseHouseholdState(state)).toThrow();
+		other.amount = 0;
+		Object.assign(other.actual, { trackRemaining: 'true' });
+		expect(() => parseHouseholdState(state)).toThrow();
+	});
+
 	it('keeps contributions separate from Actual amounts across refresh, close and restore', async () => {
 		const { state, statement } = grouped();
 		const item = { id: 'a', label: 'Ticket', amount: 8000 };

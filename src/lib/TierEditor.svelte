@@ -2,18 +2,18 @@
 	import { onMount, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import ActualPriorities from './ActualPriorities.svelte';
-	import { actualTarget, checkedPreview, hasActualGoals } from './actual';
+	import { actualTarget, checkedPreview, hasActualGoals, type PreviewCache } from './actual';
 	import { actualRequest, previewBudget } from './actual-client';
 	import { formatMoney, formatMoneyInput, parseMoney } from './money';
 	import { contributionTotal, isRemainder, personRecipient } from './tiers';
-	import type { ActualPreview, ActualSettings, Goal, Statement, Tier } from './types';
+	import type { ActualPreview, ActualSettings, ActualSource, Goal, Statement, Tier } from './types';
 
 	let {
 		statement, tier, onSave, onCancel, onDelete
 	}: {
 		statement: Statement;
 		tier?: Tier;
-		onSave: (tier: Tier) => void;
+		onSave: (tier: Tier, previews: PreviewCache) => void;
 		onCancel: () => void;
 		onDelete?: () => void;
 	} = $props();
@@ -25,7 +25,8 @@
 			recipient: goal?.recipient ?? 'community',
 			amount: goal?.amount == null ? '' : formatMoneyInput(goal.amount),
 			budgetId: goal?.actual?.budgetId ?? '',
-			priorities: [...(goal?.actual?.priorities ?? [])]
+			trackRemaining: goal?.actual?.trackRemaining ?? false,
+			priorities: goal?.actual?.trackRemaining ? [] : [...(goal?.actual?.priorities ?? [])]
 		};
 	}
 
@@ -75,14 +76,17 @@
 		}
 	}
 
-	function assignedTo(index: number, priority: number) {
+	function assignedTo(index: number, priority: number | 'remaining') {
 		const { budgetId } = goals[index];
-		const sibling = goals.findIndex((goal, i) =>
-			i !== index && goal.budgetId === budgetId && goal.priorities.includes(priority)
-		);
+		function matches(source: Pick<ActualSource, 'budgetId' | 'trackRemaining' | 'priorities'>) {
+			if (source.budgetId !== budgetId) return false;
+			if (priority === 'remaining') return source.trackRemaining;
+			return !source.trackRemaining && source.priorities.includes(priority);
+		}
+		const sibling = goals.findIndex((goal, i) => i !== index && matches(goal));
 		if (sibling !== -1) return `Ziel ${sibling + 1}`;
 		const other = statement.tiers.find((entry) => entry.id !== tier?.id && entry.goals.some(
-			({ actual }) => actual?.budgetId === budgetId && actual.priorities.includes(priority)
+			({ actual }) => actual && matches(actual)
 		));
 		return other ? `„${other.label}“` : undefined;
 	}
@@ -108,14 +112,25 @@
 			};
 			if (useActual) {
 				const preview = previews.get(goal.budgetId);
-				const priorities = goal.priorities;
-				if (typeof preview !== 'object' || !priorities.length || priorities.some((p) =>
+				if (typeof preview !== 'object') {
+					error = `Bitte für Ziel ${index + 1} ein Budget wählen und die Vorschau abwarten.`;
+					return;
+				}
+				// Automatic selections are resolved together after all goals are saved.
+				const priorities = goal.trackRemaining ? [] : [...goal.priorities].sort((a, b) => a - b);
+				if (goal.trackRemaining) {
+					const other = assignedTo(index, 'remaining');
+					if (other) {
+						error = `Die übrigen Prioritäten werden bereits in ${other} verfolgt.`;
+						return;
+					}
+				} else if (!priorities.length || priorities.some((p) =>
 					assignedTo(index, p) || !preview.priorities.some((row) => row.priority === p)
 				)) {
 					error = `Bitte für Ziel ${index + 1} ein Budget und verfügbare Prioritäten auswählen.`;
 					return;
 				}
-				targets.push({ ...details, ...actualTarget(preview, [...priorities].sort((a, b) => a - b)) });
+				targets.push({ ...details, ...actualTarget(preview, priorities, goal.trackRemaining) });
 			} else {
 				const amount = remainder ? null : parseMoney(goal.amount);
 				if (!remainder && amount === null) {
@@ -131,7 +146,7 @@
 		onSave({
 			id: tier?.id ?? crypto.randomUUID(), label: label.trim(), goals: targets,
 			...(targets.length > 1 && { split })
-		});
+		}, previews);
 	}
 </script>
 
@@ -180,7 +195,10 @@
 				{#if useActual && settings}
 					<label>
 						<span>Actual-Budget</span>
-						<select bind:value={goal.budgetId} onchange={() => goal.priorities = []}>
+						<select bind:value={goal.budgetId} onchange={() => {
+							goal.priorities = [];
+							goal.trackRemaining = false;
+						}}>
 							<option value="" disabled>Budget auswählen</option>
 							{#each settings.budgets as budget}
 								<option value={budget.id}>{budget.name}</option>
@@ -205,6 +223,7 @@
 				<ActualPriorities
 					preview={previews.get(goal.budgetId)}
 					bind:selected={goal.priorities}
+					bind:trackRemaining={goal.trackRemaining}
 					assignedTo={(priority) => assignedTo(index, priority)}
 					onRetry={() => project(goal.budgetId)}
 				/>
