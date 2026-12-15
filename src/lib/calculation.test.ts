@@ -28,6 +28,55 @@ function example(income: number) {
 }
 
 describe('Ziele nach Priorität', () => {
+	it('gleicht nur persönliche Beträge aus dem Haushaltseinkommen an', () => {
+		const statement = example(100000);
+		statement.tiers = [
+			tier('Fixkosten', goal('person:a', 30000), goal('person:b', 22000)),
+			tier('Taschengeld', goal('equalize', null))
+		];
+		statement.tiers[0].goals[0].contributions = [
+			{ id: 'a', label: 'Ticket', amount: 6000 },
+			{ id: 'b', label: 'Bücher', amount: 2000 }
+		];
+		const result = calculateStatement(statement);
+		expect(result.totalIncome).toBe(100000);
+		expect(result.fixedTargetTotal).toBe(44000);
+		expect(result.tiers[0].goalAmounts).toEqual([22000, 22000]);
+		expect(result.tiers[1].funded).toBe(56000);
+		expect(result.tiers[1].equalizedShares).toEqual({ a: 28000, b: 28000 });
+		expect(result.personalTotalByPerson).toEqual({ a: 50000, b: 50000 });
+		expect(result.contributionsByPerson).toEqual({ a: 8000, b: 0 });
+		expect(result.communityTransferByPerson).toEqual({ a: 50000, b: -50000 });
+		expect(result.distributedTotal).toBe(result.totalIncome);
+		expect(result.communityTotal).toBe(0);
+	});
+
+	it.each([
+		['proportional', [30, 120]],
+		['equal', [50, 100]]
+	] as const)('teilt bei einem Engpass nur den ungedeckten Bedarf (%s)', (split, expected) => {
+		const statement = example(650);
+		statement.tiers[1].split = split;
+		statement.tiers[1].goals[0].contributions = [{ id: 'a', label: 'Ticket', amount: 50 }];
+		const result = calculateStatement(statement);
+		expect(result.tiers[1].goalAmounts).toEqual(expected);
+		expect(result.shortfall).toBe(200);
+		expect(result.distributedTotal).toBe(650);
+	});
+
+	it('behält überschüssige Zuschüsse auch bei einem späteren Ziel auf dem persönlichen Konto', () => {
+		const statement = example(200);
+		statement.tiers[1].goals[0].contributions = [{ id: 'a', label: 'Ticket', amount: 150 }];
+		const result = calculateStatement(statement);
+		expect(result.tiers[0].funded).toBe(200);
+		expect(result.tiers[1].target).toBe(200);
+		expect(result.tiers[1].goalAmounts).toEqual([0, 0]);
+		expect(result.contributionsByPerson).toEqual({ a: 150, b: 0 });
+		expect(result.communityTransferByPerson).toEqual({ a: 200, b: 0 });
+		expect(result.shortfall).toBe(600);
+		expect(result.unallocated).toBe(0);
+	});
+
 	it.each([
 		[0, [0, 0, 0, 0]],
 		[250, [250, 0, 0, 0]],
@@ -129,6 +178,9 @@ describe('Ziele nach Priorität', () => {
 			]
 		});
 		expect(result.personalTotalByPerson).toEqual(totals);
+		expect(result.tiers[1].equalizedShares).toEqual({
+			a: totals.a - 100, b: totals.b - 200, c: totals.c - 300
+		});
 		expect(result.roundingToCommunity).toBe(rounding);
 		expect(result.distributedTotal).toBe(income);
 	});

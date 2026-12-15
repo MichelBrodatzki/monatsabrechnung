@@ -87,11 +87,16 @@ function validStatement(statement: Statement): boolean {
 
 	const recipients = new Set(['community', 'equal', ...personIds.map(personRecipient)]);
 	const targets: number[] = [];
+	const contributions: LineItem[] = [];
 	for (const [index, tier] of tiers.entries()) {
 		if (!isText(tier.label) || !Array.isArray(tier.goals) || !tier.goals.length) return false;
 		if (tier.split !== undefined && tier.split !== 'proportional' && tier.split !== 'equal') return false;
-		for (const { recipient, amount, label } of tier.goals) {
+		for (const { recipient, amount, label, contributions: items } of tier.goals) {
 			if (typeof label !== 'string') return false;
+			if (items !== undefined) {
+				if (amount === null || !recipient.startsWith('person:') || !Array.isArray(items)) return false;
+				contributions.push(...items);
+			}
 			if (amount === null) {
 				if (index !== tiers.length - 1 || tier.goals.length !== 1) return false;
 				if (recipient === 'equalize') continue;
@@ -101,7 +106,9 @@ function validStatement(statement: Statement): boolean {
 			if (!recipients.has(recipient)) return false;
 		}
 	}
-	return validAmounts(targets) && validActualSources(statement);
+	return validAmounts(targets) && validActualSources(statement) &&
+		uniqueIds(contributions) && contributions.every((item) => isText(item.label) && item.amount > 0) &&
+		validAmounts(contributions.map((item) => item.amount));
 }
 
 // SQLite and JSON backups share the same migration and validation boundary.
@@ -136,6 +143,7 @@ export function newStatement(month: string, people: Person[], source?: Statement
 	const tiers = source ? tiersForPeople(source.tiers, personIds) : exampleTiers(personIds);
 	for (const { goals } of tiers) {
 		for (const goal of goals) {
+			delete goal.contributions;
 			if (!goal.actual) continue;
 			goal.actual.fetchedAt = null;
 			goal.amount = 0;

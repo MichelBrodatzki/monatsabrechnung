@@ -8,6 +8,7 @@ Eine selbst hostbare SvelteKit-Webapp, die das monatliche Haushaltseinkommen nac
 
 - Personen werden zentral unter **Einstellungen** verwaltet.
 - Einkommen pro Person und frei benennbare Sondereinnahmen.
+- Zweckgebundene Zuschüsse für persönliche Ziele, auch bei gemischten Actual-Prioritäten.
 - Frei sortierbare Stufen mit einem oder mehreren Zielen und optionaler Reststufe.
 - Mehrere Ziele aus einem oder verschiedenen Actual-Budgets pro Stufe.
 - Bei knappem Einkommen je Stufe zwischen anteiliger Verteilung und gleichen Beträgen wählen.
@@ -32,9 +33,21 @@ Die App füllt jede Stufe vollständig, bevor sie die nächste beginnt. Bleiben 
 
 Die Empfängeroption **Gleich aufteilen** verteilt den finanzierten Betrag eines einzelnen Ziels auf alle Personen. Dabei bleiben unteilbare Cent auf dem Gemeinschaftskonto.
 
-Für den Restbetrag gibt es zusätzlich die Option **Persönliche Beträge angleichen**. Damit erhalten zuerst die Personen mit den niedrigsten bisherigen Gesamtbeträgen Geld, bis alle gleichauf sind. Danach wird der Rest gleichmäßig verteilt.
+Für den Restbetrag gibt es zusätzlich die Option **Persönliche Beträge angleichen**. Damit erhalten zuerst die Personen mit den niedrigsten bisherigen Gesamtbeträgen aus dem Haushaltseinkommen Geld, bis alle gleichauf sind. Danach wird der Rest gleichmäßig verteilt. Die Reststufe zeigt den Anteil jeder Person.
 
-**Archiv → Neuen Monat anlegen** übernimmt Einkommen und Stufen aus dem neuesten Monat. Sondereinnahmen werden nicht übernommen. Änderungen im neuen Monat lassen frühere Abrechnungen unverändert.
+**Archiv → Neuen Monat anlegen** übernimmt Einkommen und Stufen aus dem neuesten Monat. Sondereinnahmen und Zuschüsse werden nicht übernommen. Änderungen im neuen Monat lassen frühere Abrechnungen unverändert.
+
+### Zweckgebundene Zuschüsse
+
+Wenn du für bestimmte Ausgaben Geld direkt auf dein persönliches Konto bekommst, trage es nur als Zuschuss ein. Lass es bei deinem normalen Einkommen und den Sondereinnahmen weg.
+
+1. Lege ein festes Ziel mit dir als Empfänger an oder nutze ein vorhandenes. Bei Actual Budget können bezuschusste und andere Ausgaben dieselbe Priorität behalten.
+2. Wähle **Einnahmen → Zweckgebundenen Zuschuss hinzufügen**. Wähle das persönliche Ziel aus, gib Bezeichnung und Betrag ein und klicke auf **Übernehmen**.
+3. Unter **Ziele nach Priorität** siehst du den ursprünglichen Zielbetrag, den Zuschuss und den verbleibenden Bedarf. Du kannst mehrere Zuschüsse für dasselbe Ziel erfassen und jeden Eintrag unter **Einnahmen** ändern oder entfernen.
+
+Beispiel mit 1.000 € Haushaltseinkommen und zwei Personen. Actual meldet für deine Fixkosten 300 €. Davon haben deine Eltern bereits 80 € für ein Ticket überwiesen. Für dich bleiben 220 € aus dem Einkommen zu finanzieren. Hat die andere Person ebenfalls 220 € Fixkosten und gibt es keine weiteren Ziele, bleiben 560 € Taschengeld. Mit **Persönliche Beträge angleichen** bekommt ihr davon je 280 €. Die 80 € bleiben zusätzlich für das Ticket auf deinem Konto.
+
+Auch bei knappem Einkommen verteilt die Stufe nur den verbleibenden Bedarf. Beim Aktualisieren von Actual bleibt der Zuschuss erhalten. Übersteigt er den Zielbetrag, bleibt der Überschuss zweckgebunden auf dem persönlichen Konto und fließt weder in andere Ziele noch in die Überweisungen ein.
 
 ### Actual Budget verbinden
 

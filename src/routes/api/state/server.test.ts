@@ -61,6 +61,19 @@ it('does not close when the server is unreachable or a selected priority disappe
 	expect(stored.statements[0].status).toBe('draft');
 });
 
+it('retains the payment alongside the full Actual target at closing and locks both', async () => {
+	const goal = stored.statements[0].tiers[0].goals[0];
+	goal.recipient = 'person:person-1';
+	goal.contributions = [{ id: 'ticket', label: 'Ticket', amount: 8000 }];
+	expect((await put(close)).status).toBe(200);
+	const frozen = stored.statements[0].tiers[0].goals[0];
+	expect(frozen.amount).toBe(20026);
+	expect(frozen.contributions).toEqual(goal.contributions);
+	const changed = structuredClone(stored);
+	delete changed.statements[0].tiers[0].goals[0].contributions;
+	expect((await put('', changed)).status).toBe(409);
+});
+
 it('freezes all goals in a tier together and leaves the draft intact if a later goal fails', async () => {
 	const tier = stored.statements[0].tiers[0];
 	tier.split = 'equal';

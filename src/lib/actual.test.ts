@@ -46,6 +46,30 @@ async function project(id: string, month: string): Promise<ActualPreview> {
 }
 
 describe('Actual Budget', () => {
+	it('keeps contributions separate from Actual amounts across refresh, close and restore', async () => {
+		const { state, statement } = grouped();
+		const item = { id: 'a', label: 'Ticket', amount: 8000 };
+		statement.tiers[0].goals[0].contributions = [item];
+		expect(parseHouseholdState(state)).toEqual(state);
+		statement.tiers = await refreshActualTiers(statement, project);
+		expect(statement.tiers[0].goals[0].amount).toBe(11012);
+		expect(calculateStatement(statement).tiers[0].goalAmounts).toEqual([3012, 10000, 2000]);
+		statement.tiers = await refreshActualTiers(statement, async (id, month) => {
+			const preview = await project(id, month);
+			if (id === 'person-1') preview.priorities[0].amount = 1000;
+			return preview;
+		});
+		statement.status = 'final';
+		const restored = parseHouseholdState(JSON.parse(JSON.stringify(state))).statements[0];
+		expect(restored.tiers[0].goals[0]).toMatchObject({ amount: 4012, contributions: [item] });
+		const result = calculateStatement(restored);
+		expect(result.tiers[0].goalAmounts).toEqual([0, 10000, 2000]);
+		expect(result.contributionsByPerson['person-1']).toBe(8000);
+		const next = newStatement('2026-08', state.persons, restored);
+		expect(next.tiers[0].goals[0].contributions).toBeUndefined();
+		expect(restored.tiers[0].goals[0].contributions).toEqual([item]);
+	});
+
 	it('shares one preview across goals and applies the tier split to their individual targets', async () => {
 		const { state, statement } = grouped();
 		const load = vi.fn(project);

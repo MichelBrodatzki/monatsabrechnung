@@ -1,4 +1,4 @@
-import { isRemainder } from './tiers';
+import { contributionTotal, incomeTarget, isRemainder } from './tiers';
 import type { CalculationResult, Statement, TierAllocation } from './types';
 
 export function calculateStatement(statement: Statement): CalculationResult {
@@ -6,13 +6,14 @@ export function calculateStatement(statement: Statement): CalculationResult {
 	const specialIncomeTotal = sum(statement.specialIncomes.map((item) => item.amount));
 	const totalIncome = sum(personIds.map((id) => incomeByPerson[id])) + specialIncomeTotal;
 	const personalTotalByPerson = Object.fromEntries(personIds.map((id) => [id, 0]));
+	const contributionsByPerson = Object.fromEntries(personIds.map((id) => [id, 0]));
 	let available = totalIncome;
 	let fixedTargetTotal = 0;
 	let communityTotal = 0;
 	let roundingToCommunity = 0;
 
 	const tiers = statement.tiers.map((tier): TierAllocation => {
-		const amounts = tier.goals.map((goal) => goal.amount ?? available);
+		const amounts = tier.goals.map((goal) => incomeTarget(goal) ?? available);
 		const target = isRemainder(tier) ? null : sum(amounts);
 		const funded = Math.min(available, target ?? available);
 		let goalAmounts = amounts;
@@ -24,20 +25,25 @@ export function calculateStatement(statement: Statement): CalculationResult {
 		fixedTargetTotal += target ?? 0;
 		available -= funded;
 
-		tier.goals.forEach(({ recipient }, index) => {
+		let equalizedShares: Record<string, number> | undefined;
+		tier.goals.forEach((goal, index) => {
+			const { recipient } = goal;
 			const amount = goalAmounts[index];
 			if (recipient === 'community') {
 				communityTotal += amount;
 			} else if (recipient === 'equal' || recipient === 'equalize') {
-				const rounding = splitBetweenPeople(personalTotalByPerson, amount, recipient === 'equalize');
+				const { shares, rounding } = splitBetweenPeople(personalTotalByPerson, amount, recipient === 'equalize');
+				for (const id of personIds) personalTotalByPerson[id] += shares[id];
+				if (recipient === 'equalize') equalizedShares = shares;
 				roundingToCommunity += rounding;
 				communityTotal += rounding;
 			} else {
 				const id = recipient.slice('person:'.length);
 				personalTotalByPerson[id] += amount;
+				contributionsByPerson[id] += contributionTotal(goal);
 			}
 		});
-		return { target, funded, goalAmounts };
+		return { target, funded, goalAmounts, equalizedShares };
 	});
 
 	return {
@@ -49,6 +55,7 @@ export function calculateStatement(statement: Statement): CalculationResult {
 		unallocated: available,
 		distributedTotal: communityTotal + sum(Object.values(personalTotalByPerson)),
 		personalTotalByPerson,
+		contributionsByPerson,
 		communityTransferByPerson: Object.fromEntries(
 			personIds.map((id) => [id, incomeByPerson[id] - personalTotalByPerson[id]])
 		),
@@ -98,7 +105,7 @@ function splitBetweenPeople(
 	totals: Record<string, number>,
 	amount: number,
 	equalize: boolean
-): number {
+) {
 	const ids = Object.keys(totals);
 	let count = ids.length;
 	if (equalize) {
@@ -113,10 +120,10 @@ function splitBetweenPeople(
 	}
 	const share = Math.floor(amount / count);
 	const level = totals[ids[count - 1]];
-	for (let i = 0; i < count; i++) {
-		totals[ids[i]] = (equalize ? level : totals[ids[i]]) + share;
-	}
-	return amount % count;
+	const shares = Object.fromEntries(ids.map((id, index) => [
+		id, index >= count ? 0 : share + (equalize ? level - totals[id] : 0)
+	]));
+	return { shares, rounding: amount % count };
 }
 
 function sum(values: number[]): number {

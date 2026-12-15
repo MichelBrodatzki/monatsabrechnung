@@ -4,8 +4,8 @@
 	import ActualPriorities from './ActualPriorities.svelte';
 	import { actualTarget, checkedPreview, hasActualGoals } from './actual';
 	import { actualRequest, previewBudget } from './actual-client';
-	import { formatMoneyInput, parseMoney } from './money';
-	import { isRemainder, personRecipient } from './tiers';
+	import { formatMoney, formatMoneyInput, parseMoney } from './money';
+	import { contributionTotal, isRemainder, personRecipient } from './tiers';
 	import type { ActualPreview, ActualSettings, Goal, Statement, Tier } from './types';
 
 	let {
@@ -20,6 +20,7 @@
 
 	function draftGoal(goal?: Goal) {
 		return {
+			original: goal,
 			label: goal?.label ?? '',
 			recipient: goal?.recipient ?? 'community',
 			amount: goal?.amount == null ? '' : formatMoneyInput(goal.amount),
@@ -99,7 +100,12 @@
 		}
 		const targets: Goal[] = [];
 		for (const [index, goal] of goals.entries()) {
-			const details = { label: goal.label.trim(), recipient: goal.recipient };
+			const contributions = !remainder && goal.recipient === goal.original?.recipient
+				? goal.original.contributions : undefined;
+			const details = {
+				label: goal.label.trim(), recipient: goal.recipient,
+				...(contributions?.length && { contributions })
+			};
 			if (useActual) {
 				const preview = previews.get(goal.budgetId);
 				const priorities = goal.priorities;
@@ -119,6 +125,9 @@
 				targets.push({ ...details, amount });
 			}
 		}
+		const before = tier?.goals.reduce((sum, goal) => sum + contributionTotal(goal), 0) ?? 0;
+		const after = targets.reduce((sum, goal) => sum + contributionTotal(goal), 0);
+		if (before > after && !confirm(`Mit dieser Änderung entfallen Zuschüsse von ${formatMoney(before - after)}. Trotzdem speichern?`)) return;
 		onSave({
 			id: tier?.id ?? crypto.randomUUID(), label: label.trim(), goals: targets,
 			...(targets.length > 1 && { split })
@@ -199,6 +208,16 @@
 					assignedTo={(priority) => assignedTo(index, priority)}
 					onRetry={() => project(goal.budgetId)}
 				/>
+			{/if}
+			{#if goal.original?.contributions?.length}
+				<p>
+					{formatMoney(contributionTotal(goal.original))} zweckgebundene Zuschüsse für {statement.personNames[goal.original.recipient.slice('person:'.length)]}.
+					{#if remainder || goal.original.recipient !== goal.recipient}
+						Bei dieser Änderung entfallen die Zuschüsse.
+					{:else}
+						Du kannst sie unter „Einnahmen“ bearbeiten.
+					{/if}
+				</p>
 			{/if}
 		{/each}
 		{#if !remainder}

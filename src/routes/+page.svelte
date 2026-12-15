@@ -5,6 +5,7 @@
 	import ActualSettings from '$lib/ActualSettings.svelte';
 	import { hasActualGoals, hasPendingGoals, refreshActualTiers } from '$lib/actual';
 	import { previewBudget } from '$lib/actual-client';
+	import Contributions from '$lib/Contributions.svelte';
 	import LedgerRow from '$lib/LedgerRow.svelte';
 	import { calculateStatement } from '$lib/calculation';
 	import { newStatement, parseHouseholdState } from '$lib/household';
@@ -54,6 +55,7 @@
 			: null
 	);
 	let result = $derived(activeStatement ? calculateStatement(activeStatement) : null);
+	let hasContributions = $derived(result && Object.values(result.contributionsByPerson).some(Boolean));
 	let activePeople = $derived(household?.persons.filter((person) => person.active) ?? []);
 	let locked = $derived(activeStatement?.status === 'final');
 	let billingHref = $derived(activeStatement ? statementHref(activeStatement) : '/');
@@ -529,7 +531,7 @@
 					<strong>{formatMoney(result.totalIncome)}</strong>
 				</div>
 				<div>
-					<span>Feste Zielbeträge</span>
+					<span>{hasContributions ? 'Feste Ziele nach Zuschüssen' : 'Feste Zielbeträge'}</span>
 					<strong>{pending ? '–' : formatMoney(result.fixedTargetTotal)}</strong>
 				</div>
 				<div class:negative={!pending && result.shortfall > 0}>
@@ -615,6 +617,12 @@
 								</form>
 							{/if}
 						{/if}
+						<Contributions
+							statement={activeStatement}
+							{editingKey}
+							onOpen={openRow}
+							onChange={updateTiers}
+						/>
 					</section>
 
 					{#key activeStatement.id}
@@ -669,6 +677,9 @@
 												<span>
 													{formatMoney(activeStatement.incomeByPerson[personId])} Einkommen
 												</span>
+												{#if result.contributionsByPerson[personId]}
+													<span>+ {formatMoney(result.contributionsByPerson[personId])} zweckgebunden</span>
+												{/if}
 											</div>
 											<div class="person-receives">
 												<span>Persönlich verfügbar</span>

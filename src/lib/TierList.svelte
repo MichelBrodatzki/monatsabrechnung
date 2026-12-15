@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { hasPendingGoals } from './actual';
 	import { formatMoney } from './money';
-	import { isRemainder, moveTier, saveTier } from './tiers';
+	import { contributionTotal, incomeTarget, isRemainder, moveTier, saveTier } from './tiers';
 	import TierEditor from './TierEditor.svelte';
 	import type { Goal, Recipient, Statement, Tier, TierAllocation } from './types';
 
@@ -37,7 +37,8 @@
 	}
 
 	function remove(tier: Tier) {
-		if (confirm(`Stufe „${tier.label}“ mit allen Zielen löschen?`)) {
+		const contents = tier.goals.some(contributionTotal) ? 'Zielen und Zuschüssen' : 'Zielen';
+		if (confirm(`Stufe „${tier.label}“ mit allen ${contents} löschen?`)) {
 			onChange(tiers.filter((entry) => entry.id !== tier.id));
 			onOpen(null);
 		}
@@ -91,7 +92,7 @@
 							{:else if incomplete}
 								<span class="state">von {formatMoney(target)}</span>
 							{:else}
-								<span class="state">{target === 0 ? 'Kein Betrag' : 'Gedeckt'}</span>
+								<span class="state">{target === 0 && !tier.goals.some(contributionTotal) ? 'Kein Betrag' : 'Gedeckt'}</span>
 							{/if}
 						</span>
 						{#if !pending && target !== null && target > 0}
@@ -100,12 +101,14 @@
 							</span>
 						{/if}
 						{#each tier.goals as goal, i}
+							{@const net = incomeTarget(goal)}
+							{@const contribution = contributionTotal(goal)}
 							{#if tier.goals.length > 1}
 								<span class="line goal">
 									<span>{goalCaption(goal)}</span>
 									<span class="amount">
-										{goal.actual?.fetchedAt === null ? '–' : formatMoney(pending ? goal.amount ?? 0 : allocation.goalAmounts[i])}
-										{#if !pending && goal.amount !== allocation.goalAmounts[i]} von {formatMoney(goal.amount ?? 0)}{/if}
+										{goal.actual?.fetchedAt === null ? '–' : formatMoney(pending ? net ?? 0 : allocation.goalAmounts[i])}
+										{#if !pending && net !== allocation.goalAmounts[i]} von {formatMoney(net ?? 0)}{/if}
 									</span>
 								</span>
 							{/if}
@@ -115,7 +118,24 @@
 									{#if locked}<span>Festgeschrieben</span>{/if}
 								</span>
 							{/if}
+							{#if contribution && goal.amount !== null && goal.actual?.fetchedAt !== null}
+								<span class="line goal contribution">
+									<span>Ziel {formatMoney(goal.amount)} · Zuschuss {formatMoney(contribution)}</span>
+									<span>Bedarf aus Einkommen {formatMoney(net ?? 0)}</span>
+								</span>
+								{#if contribution > goal.amount}
+									<span class="line goal">{formatMoney(contribution - goal.amount)} bleiben zweckgebunden übrig.</span>
+								{/if}
+							{/if}
 						{/each}
+						{#if !pending && allocation.equalizedShares}
+							{#each statement.personIds as id}
+								<span class="line goal">
+									<span>{statement.personNames[id]}</span>
+									<span class="amount">{formatMoney(allocation.equalizedShares[id])}</span>
+								</span>
+							{/each}
+						{/if}
 					</span>
 					{#if !locked}
 						<svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -249,6 +269,10 @@
 	.source {
 		margin-top: -2px;
 		font-size: 11px;
+	}
+	.contribution {
+		color: var(--accent-dark);
+		flex-wrap: wrap;
 	}
 	.state {
 		color: var(--status);

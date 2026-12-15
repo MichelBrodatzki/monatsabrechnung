@@ -1,4 +1,4 @@
-import type { Goal, Recipient, Tier } from './types';
+import type { Goal, LineItem, Recipient, Tier } from './types';
 
 export function personRecipient(id: string): Recipient {
 	return `person:${id}`;
@@ -6,6 +6,30 @@ export function personRecipient(id: string): Recipient {
 
 export function isRemainder(tier: Tier): boolean {
 	return tier.goals[0].amount === null;
+}
+
+export function contributionTotal(goal: Goal): number {
+	return goal.contributions?.reduce((total, item) => total + item.amount, 0) ?? 0;
+}
+
+// Keep the full target (including the Actual snapshot) intact. Any excess
+// stays earmarked on the personal account and cannot fund another goal.
+export function incomeTarget(goal: Goal): number | null {
+	return goal.amount === null ? null : Math.max(0, goal.amount - contributionTotal(goal));
+}
+
+// A payment belongs to exactly one goal. Omitting the destination removes it.
+// Replace the tiers so an in-flight Actual refresh cannot overwrite the edit.
+export function updateContribution(tiers: Tier[], item: LineItem, destination?: Goal): Tier[] {
+	return tiers.map((tier) => ({
+		...tier,
+		goals: tier.goals.map((goal) => {
+			const { contributions = [], ...rest } = goal;
+			const items = contributions.filter((entry) => entry.id !== item.id);
+			if (goal === destination) items.push(item);
+			return items.length ? { ...rest, contributions: items } : rest;
+		})
+	}));
 }
 
 // Keep the remainder pinned, including when a fixed tier is added or converted.

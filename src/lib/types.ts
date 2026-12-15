@@ -21,6 +21,8 @@ export type Goal = {
 	// In cents. Only a single goal in the last tier can take the remainder.
 	amount: number | null;
 	actual?: ActualSource;
+	// Monthly payments already received on the goal owner's personal account.
+	contributions?: LineItem[];
 };
 
 export type Tier = {
@@ -52,9 +54,11 @@ export type HouseholdState = {
 };
 
 export type TierAllocation = {
+	// Only the portion to be covered by household income.
 	target: number | null;
 	funded: number;
 	goalAmounts: number[];
+	equalizedShares?: Record<string, number>;
 };
 
 export type CalculationResult = {
@@ -66,6 +70,7 @@ export type CalculationResult = {
 	unallocated: number;
 	distributedTotal: number;
 	personalTotalByPerson: Record<string, number>;
+	contributionsByPerson: Record<string, number>;
 	communityTransferByPerson: Record<string, number>;
 	communityTotal: number;
 	roundingToCommunity: number;

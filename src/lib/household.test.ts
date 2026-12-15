@@ -3,6 +3,7 @@ import { calculateStatement } from './calculation';
 import { createDefaultState } from './default-state';
 import { newStatement, parseHouseholdState } from './household';
 import { formatMoneyInput, parseMoney } from './money';
+import { updateContribution } from './tiers';
 
 function legacy(method: string) {
 	const { persons, statements } = createDefaultState();
@@ -28,6 +29,45 @@ function legacy(method: string) {
 }
 
 describe('Haushaltsdaten', () => {
+	it('ordnet Zuschüsse eindeutig zu und übernimmt sie nicht in den nächsten Monat', () => {
+		const { persons, statements: [source] } = createDefaultState();
+		const item = { id: 'ticket', label: 'Ticket', amount: 8000 };
+		const original = source.tiers;
+		source.tiers = updateContribution(original, item, original[1].goals[0]);
+		expect(original[1].goals[0].contributions).toBeUndefined();
+		expect(source.tiers[1].goals[0].contributions).toEqual([item]);
+		const edited = { ...item, amount: 6000 };
+		source.tiers = updateContribution(source.tiers, edited, source.tiers[1].goals[1]);
+		expect(source.tiers[1].goals[0].contributions).toBeUndefined();
+		const next = newStatement('2026-08', persons, source);
+		expect(next.tiers).toEqual(original);
+		expect(source.tiers[1].goals[1].contributions).toEqual([edited]);
+		expect(updateContribution(source.tiers, edited)).toEqual(original);
+	});
+
+	it('weist ungültige, doppelte und nicht persönlichen Festzielen zugeordnete Zuschüsse zurück', () => {
+		const state = createDefaultState();
+		const tiers = state.statements[0].tiers;
+		const item = { id: 'a', label: 'Ticket', amount: 8000 };
+		for (const goal of [tiers[0].goals[0], tiers[3].goals[0], tiers.at(-1)!.goals[0]]) {
+			if (goal.amount === null) goal.recipient = 'person:person-1';
+			goal.contributions = [item];
+			expect(() => parseHouseholdState(state)).toThrow();
+			delete goal.contributions;
+		}
+		const [a, b] = tiers[1].goals;
+		for (const amount of [-1, 0, 0.1, Number.MAX_SAFE_INTEGER + 1]) {
+			a.contributions = [{ ...item, amount }];
+			expect(() => parseHouseholdState(state)).toThrow();
+		}
+		a.contributions = [{ ...item, label: ' ' }];
+		expect(() => parseHouseholdState(state)).toThrow();
+		a.contributions = [item];
+		expect(parseHouseholdState(state)).toEqual(state);
+		b.contributions = [item];
+		expect(() => parseHouseholdState(state)).toThrow();
+	});
+
 	it('übernimmt alte Abrechnungen mit Ausgleich und unveränderten Überweisungen', () => {
 		const migrated = parseHouseholdState(legacy('equal-total'));
 		const statement = migrated.statements[0];
