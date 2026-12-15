@@ -63,7 +63,7 @@
 	</div>
 	{#if settings?.serverURL}
 		<p>Server <strong>{settings.serverURL}</strong></p>
-		<p>Wähle in jeder Stufe ein Budget und die gewünschten Prioritäten.</p>
+		<p>Wähle für jedes Actual-Ziel ein Budget und die gewünschten Prioritäten.</p>
 		{#each settings.budgets as budget (budget.id)}
 			<div class="connection">
 				<div><strong>{budget.name}</strong><small>{budget.id}</small></div>

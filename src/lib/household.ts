@@ -1,6 +1,6 @@
 import { validActualSources } from './actual';
 import { exampleTiers, personRecipient, tiersForPeople } from './tiers';
-import type { HouseholdState, LineItem, Person, Statement, Tier } from './types';
+import type { ActualSource, HouseholdState, LineItem, Person, Statement, Tier } from './types';
 
 type LegacyStatement = Omit<Statement, 'tiers' | 'incomeByPerson'> & {
 	method: 'equal-total' | 'equal-pocket';
@@ -47,6 +47,17 @@ function migrateStatement(legacy: LegacyStatement): Statement {
 	};
 }
 
+// Earlier Actual links belonged to a tier with exactly one goal. Keep the
+// original amount and fetch time, including for disconnected, closed months.
+function migrateActualTier(tier: Tier & { actual?: ActualSource }): Tier {
+	if (tier.actual === undefined) return tier;
+	const { actual, ...rest } = tier;
+	if (!Array.isArray(tier.goals) || tier.goals.length !== 1 || tier.goals[0].actual !== undefined) {
+		throw new Error('Ungültige Actual-Verknüpfung.');
+	}
+	return { ...rest, goals: [{ ...tier.goals[0], actual }] };
+}
+
 function isText(value: unknown): value is string {
 	return typeof value === 'string' && value.trim().length > 0;
 }
@@ -78,6 +89,7 @@ function validStatement(statement: Statement): boolean {
 	const targets: number[] = [];
 	for (const [index, tier] of tiers.entries()) {
 		if (!isText(tier.label) || !Array.isArray(tier.goals) || !tier.goals.length) return false;
+		if (tier.split !== undefined && tier.split !== 'proportional' && tier.split !== 'equal') return false;
 		for (const { recipient, amount, label } of tier.goals) {
 			if (typeof label !== 'string') return false;
 			if (amount === null) {
@@ -106,7 +118,12 @@ export function parseHouseholdState(input: unknown): HouseholdState {
 		!uniqueIds(state.statements)
 	) throw new Error('Ungültiger Haushalt.');
 
-	const statements = state.version === 1 ? state.statements.map(migrateStatement) : state.statements;
+	const statements = state.version === 1
+		? state.statements.map(migrateStatement)
+		: state.statements.map((statement) => ({
+			...statement,
+			tiers: statement.tiers.map(migrateActualTier)
+		}));
 	if (!statements.every(validStatement) ||
 		new Set(statements.map(({ month }) => month)).size !== statements.length
 	) throw new Error('Ungültige Abrechnung.');
@@ -117,10 +134,11 @@ export function newStatement(month: string, people: Person[], source?: Statement
 	const now = new Date().toISOString();
 	const personIds = people.map((person) => person.id);
 	const tiers = source ? tiersForPeople(source.tiers, personIds) : exampleTiers(personIds);
-	for (const tier of tiers) {
-		if (tier.actual) {
-			tier.actual.fetchedAt = null;
-			tier.goals[0].amount = 0;
+	for (const { goals } of tiers) {
+		for (const goal of goals) {
+			if (!goal.actual) continue;
+			goal.actual.fetchedAt = null;
+			goal.amount = 0;
 		}
 	}
 	return {

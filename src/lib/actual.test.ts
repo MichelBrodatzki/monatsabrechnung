@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { refreshActualTiers } from './actual';
+import { hasPendingGoals, refreshActualTiers } from './actual';
 import { calculateStatement } from './calculation';
 import { createDefaultState } from './default-state';
 import { newStatement, parseHouseholdState } from './household';
@@ -11,8 +11,10 @@ function example() {
 	function linked(id: string, budgetId: string, priorities: number[]): Tier {
 		return {
 			id, label: id,
-			goals: [{ label: '', recipient: budgetId === 'shared' ? 'community' : `person:${budgetId}`, amount: 0 }],
-			actual: { budgetId, budgetName: budgetId, priorities, fetchedAt: null }
+			goals: [{
+				label: '', recipient: budgetId === 'shared' ? 'community' : `person:${budgetId}`, amount: 0,
+				actual: { budgetId, budgetName: budgetId, priorities, fetchedAt: null }
+			}]
 		};
 	}
 	statement.tiers = [
@@ -22,6 +24,13 @@ function example() {
 		linked('D', 'shared', [0]),
 		statement.tiers.at(-1)!
 	];
+	return { state, statement };
+}
+
+function grouped() {
+	const { state, statement } = example();
+	const [a, b, c, ...other] = statement.tiers;
+	statement.tiers = [{ ...a, goals: [...a.goals, ...b.goals, ...c.goals], split: 'equal' }, ...other];
 	return { state, statement };
 }
 
@@ -37,6 +46,39 @@ async function project(id: string, month: string): Promise<ActualPreview> {
 }
 
 describe('Actual Budget', () => {
+	it('shares one preview across goals and applies the tier split to their individual targets', async () => {
+		const { state, statement } = grouped();
+		const load = vi.fn(project);
+		statement.tiers = await refreshActualTiers(statement, load);
+		expect(load).toHaveBeenCalledTimes(3);
+		expect(statement.tiers[0].goals.map((goal) => goal.amount)).toEqual([11012, 10000, 2000]);
+		expect(parseHouseholdState(state)).toEqual(state);
+		statement.incomeByPerson = { 'person-1': 11506, 'person-2': 0 };
+		const result = calculateStatement(statement);
+		expect(result.tiers[0].goalAmounts).toEqual([4753, 4753, 2000]);
+		expect(result.personalTotalByPerson).toEqual({ 'person-1': 6753, 'person-2': 4753 });
+		expect(result.tiers[1].funded).toBe(0);
+		statement.tiers[0].split = 'proportional';
+		expect(calculateStatement(statement).tiers[0].goalAmounts).toEqual([5506, 5000, 1000]);
+	});
+
+	it('migrates a single tier link from a closed backup without altering the input or snapshot', () => {
+		const state = createDefaultState();
+		const statement = state.statements[0];
+		statement.status = 'final';
+		const actual = { budgetId: 'old', budgetName: 'Alt', priorities: [1], fetchedAt: statement.createdAt };
+		const tier = statement.tiers[0];
+		Object.assign(tier, { actual });
+		const before = structuredClone(state);
+		const restored = parseHouseholdState(state);
+		expect(state).toEqual(before);
+		expect(restored.statements[0].tiers[0]).not.toHaveProperty('actual');
+		expect(restored.statements[0].tiers[0].goals).toEqual([{ ...tier.goals[0], actual }]);
+		expect(parseHouseholdState(restored)).toEqual(restored);
+		tier.goals.push({ ...tier.goals[0] });
+		expect(() => parseHouseholdState(state)).toThrow();
+	});
+
 	it('combines multiple priorities once per budget and funds recipients in tier order', async () => {
 		const { statement } = example();
 		const load = vi.fn(project);
@@ -51,7 +93,7 @@ describe('Actual Budget', () => {
 	});
 
 	it('preserves frozen amounts on restore and starts the next month without old amounts', async () => {
-		const { state, statement } = example();
+		const { state, statement } = grouped();
 		statement.tiers = await refreshActualTiers(statement, project);
 		statement.status = 'final';
 		const restored = parseHouseholdState(JSON.parse(JSON.stringify(state))).statements[0];
@@ -59,18 +101,21 @@ describe('Actual Budget', () => {
 		expect(await refreshActualTiers(restored, load)).toEqual(statement.tiers);
 		expect(load).not.toHaveBeenCalled();
 		const next = newStatement('2026-08', state.persons, restored);
-		expect(next.tiers[0].goals[0].amount).toBe(0);
-		expect(next.tiers[0].actual?.fetchedAt).toBeNull();
-		next.tiers[0].actual!.priorities.pop();
-		expect(restored.tiers[0].actual?.priorities).toEqual([0, 1]);
+		expect(next.tiers[0].split).toBe('equal');
+		expect(next.tiers[0].goals.map((goal) => goal.amount)).toEqual([0, 0, 0]);
+		expect(next.tiers[0].goals.map((goal) => goal.actual?.fetchedAt)).toEqual([null, null, null]);
+		next.tiers[0].goals[0].actual!.priorities.pop();
+		expect(restored.tiers[0].goals[0].actual?.priorities).toEqual([0, 1]);
 		next.tiers = await refreshActualTiers(next, load);
 		expect(load).toHaveBeenCalledWith('person-1', '2026-08');
 		expect(next.tiers[0].goals[0].amount).toBe(8000);
 		expect(restored.tiers[0].goals[0].amount).toBe(11012);
+		const singlePerson = newStatement('2026-09', [state.persons[1]], restored);
+		expect(singlePerson.tiers[0].goals.map((goal) => goal.actual?.budgetId)).toEqual(['person-2']);
 	});
 
 	it('fails without partially updating amounts when a priority disappears or a connection fails', async () => {
-		const { statement } = example();
+		const { statement } = grouped();
 		const original = structuredClone(statement);
 		await expect(refreshActualTiers(statement, async (id, month) => {
 			if (id === 'shared') throw new Error('offline');
@@ -84,19 +129,39 @@ describe('Actual Budget', () => {
 		expect(statement).toEqual(original);
 	});
 
+	it('checks priorities and pending amounts even for later goals within the same tier', async () => {
+		const { state, statement } = grouped();
+		statement.tiers = await refreshActualTiers(statement, project);
+		const tier = statement.tiers[0];
+		const last = tier.goals[2];
+		last.actual!.priorities = [1];
+		expect(() => parseHouseholdState(state)).toThrow();
+		last.actual!.priorities = [2];
+		last.actual!.fetchedAt = null;
+		expect(hasPendingGoals(tier)).toBe(true);
+		expect(() => parseHouseholdState(state)).toThrow();
+		last.amount = 0;
+		expect(parseHouseholdState(state)).toEqual(state);
+		statement.status = 'final';
+		expect(() => parseHouseholdState(state)).toThrow();
+		statement.status = 'draft';
+		delete last.actual;
+		expect(() => parseHouseholdState(state)).toThrow();
+	});
+
 	it('rejects invalid and overlapping priorities, missing snapshots and remainder links', () => {
 		const { state, statement } = example();
 		expect(parseHouseholdState(state)).toEqual(state);
 		const tier = statement.tiers[2];
 		for (const values of [[], [0], [1, 2], [2, 2], [-1], [1.5]]) {
-			tier.actual!.priorities = values;
+			tier.goals[0].actual!.priorities = values;
 			expect(() => parseHouseholdState(state)).toThrow();
 		}
-		tier.actual!.priorities = [2];
+		tier.goals[0].actual!.priorities = [2];
 		statement.status = 'final';
 		expect(() => parseHouseholdState(state)).toThrow();
 		statement.status = 'draft';
-		statement.tiers.at(-1)!.actual = { ...tier.actual!, priorities: [5] };
+		statement.tiers.at(-1)!.goals[0].actual = { ...tier.goals[0].actual!, priorities: [5] };
 		expect(() => parseHouseholdState(state)).toThrow();
 	});
 });

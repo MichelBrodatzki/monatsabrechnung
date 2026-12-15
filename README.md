@@ -9,7 +9,8 @@ Eine selbst hostbare SvelteKit-Webapp, die das monatliche Haushaltseinkommen nac
 - Personen werden zentral unter **Einstellungen** verwaltet.
 - Einkommen pro Person und frei benennbare Sondereinnahmen.
 - Frei sortierbare Stufen mit einem oder mehreren Zielen und optionaler Reststufe.
-- Optionaler Import von Zielbeträgen aus mehreren Actual-Budgets nach Automationspriorität.
+- Mehrere Ziele aus einem oder verschiedenen Actual-Budgets pro Stufe.
+- Bei knappem Einkommen je Stufe zwischen anteiliger Verteilung und gleichen Beträgen wählen.
 - Centgenaue Verteilung mit Anzeige der gedeckten Beträge, offenen Ziele und Überweisungen.
 - Monatsarchiv, Abschlussstatus und A4-Druckansicht.
 - SQLite-Datenbank und JSON-Sicherung.
@@ -20,10 +21,16 @@ Eine selbst hostbare SvelteKit-Webapp, die das monatliche Haushaltseinkommen nac
 
 1. Unter **Einnahmen** die Beträge der Personen eintragen. Sondereinnahmen zählen direkt zum Gemeinschaftskonto.
 2. Unter **Ziele nach Priorität** eine Stufe anklicken oder hinzufügen. Jedes Ziel hat einen Gesamtbetrag und einen Empfänger. Möglich sind das Gemeinschaftskonto, eine einzelne Person oder eine gleichmäßige Aufteilung auf alle.
-3. Mit den Pfeilen die Reihenfolge festlegen. Beispielsweise kommen gemeinsame Fixkosten zuerst, dann persönliche Fixkosten, gemeinsame Wünsche, persönliche Wünsche und ETFs.
-4. Optional bei einer Stufe mit nur einem Ziel **Als letzte Stufe den gesamten Restbetrag verwenden** aktivieren. Diese Stufe bleibt ganz unten. Ohne Reststufe bleibt überschüssiges Geld auf dem Gemeinschaftskonto und wird als noch nicht verteilt ausgewiesen.
+3. Über **+ Ziel hinzufügen** weitere Ziele in derselben Stufe anlegen. Unter **Bei zu wenig Einkommen** die Verteilung für diese Stufe wählen. Das gilt für manuelle Stufen und für Actual Budget.
+4. Mit den Pfeilen die Reihenfolge festlegen. Beispielsweise kommen gemeinsame Fixkosten zuerst, dann persönliche Fixkosten, gemeinsame Wünsche, persönliche Wünsche und ETFs.
+5. Optional bei einer manuellen Stufe mit nur einem Ziel **Als letzte Stufe den gesamten Restbetrag verwenden** aktivieren. Diese Stufe bleibt ganz unten. Ohne Reststufe bleibt überschüssiges Geld auf dem Gemeinschaftskonto und wird als noch nicht verteilt ausgewiesen.
 
-Die App füllt jede Stufe vollständig, bevor sie die nächste beginnt. Bleiben für zwei Ziele von 100 € und 200 € nur 150 € übrig, erhalten sie 50 € und 100 €. Alle folgenden Stufen erhalten 0 €. Bei der anteiligen Verteilung gehen einzelne Cent an die Ziele mit dem größten Nachkommaanteil, bei Gleichstand in Eingabereihenfolge. Bei der Option **Gleich aufteilen** bleiben unteilbare Cent auf dem Gemeinschaftskonto.
+Die App füllt jede Stufe vollständig, bevor sie die nächste beginnt. Bleiben für zwei Ziele von 100 € und 200 € nur 150 € übrig, erhalten alle folgenden Stufen 0 €. Wie die beiden Ziele die 150 € teilen, hängt von der Einstellung ab.
+
+- **Anteilig nach Zielbetrag** (Standard) deckt beide Ziele zu 50 %. Sie erhalten 50 € und 100 €. Einzelne Cent gehen an die Ziele mit dem größten Nachkommaanteil, bei Gleichstand in Eingabereihenfolge.
+- **Gleiche Beträge** gibt beiden Zielen je 75 €. Sobald ein Ziel gedeckt ist, teilen sich die übrigen Ziele den Rest. Bei 250 € wären es also 100 € und 150 €. Einzelne Cent gehen in Eingabereihenfolge an noch offene Ziele.
+
+Die Empfängeroption **Gleich aufteilen** verteilt den finanzierten Betrag eines einzelnen Ziels auf alle Personen. Dabei bleiben unteilbare Cent auf dem Gemeinschaftskonto.
 
 Für den Restbetrag gibt es zusätzlich die Option **Persönliche Beträge angleichen**. Damit erhalten zuerst die Personen mit den niedrigsten bisherigen Gesamtbeträgen Geld, bis alle gleichauf sind. Danach wird der Rest gleichmäßig verteilt.
 
@@ -36,14 +43,15 @@ Die Integration wurde mit Actual Server und `@actual-app/api` 26.12.0 getestet. 
 1. Setze `ACTUAL_SERVER_URL=https://actual.example.org` in der Umgebung von Monatsabrechnung. Bei Docker Compose gehört der Eintrag in die `.env` neben `compose.yaml`. Starte den Dienst mit der geänderten Konfiguration neu. Der Server muss aus dem Container erreichbar sein.
 2. Erstelle in jedem Actual-Budget unter **Einstellungen → Allgemein → Sicherheit → API-Schlüssel** einen [eigenen Schlüssel](https://actualbudget.org/docs/api/#api-keys). Kopiere die **Sync-ID** aus den erweiterten Einstellungen. Verwende die Sync-ID des Budgets, nicht die lokale Datei-ID.
 3. Verbinde die Budgets in den Einstellungen oder über die unten beschriebene Umgebungsvariable. Beide Wege lassen sich kombinieren. Unter **Einstellungen → Actual Budget → Budget verbinden** gibst du Name, Sync-ID und API-Schlüssel ein. Bei Ende-zu-Ende-Verschlüsselung brauchst du auch das Verschlüsselungspasswort des Budgets. **Prüfen und speichern** testet den Zugriff.
-4. Wähle im Abrechnungsmonat **Stufe hinzufügen → Quelle des Zielbetrags → Actual Budget**. Wähle das Budget, den Empfänger und eine oder mehrere Prioritäten. Prüfe den Zielbetrag und speichere die Stufe.
+4. Wähle im Abrechnungsmonat **Stufe hinzufügen → Quelle des Zielbetrags → Actual Budget**. Wähle für jedes Ziel den Empfänger, das Budget und eine oder mehrere Prioritäten. Mehrere Prioritäten in einem Ziel ergeben zusammen einen Zielbetrag.
+5. Mit **+ Ziel hinzufügen** kannst du weitere Ziele auf dieselbe Stufe setzen. Wähle die Verteilung, prüfe die Zielbeträge und speichere die Stufe. Im Beispiel teilen sich die beiden persönlichen Ziele der ersten Stufe das verfügbare Einkommen, bevor die zweite Stufe Geld erhält.
 
 | Stufe | Budget | Prioritäten | Empfänger |
 | --- | --- | --- | --- |
 | 1 | Persönlich A | 0 und 1 | Person 1 |
-| 2 | Persönlich B | 0 | Person 2 |
-| 3 | Persönlich A | 2 | Person 1 |
-| 4 | Haushalt | 0 und 1 | Gemeinschaftskonto |
+| 1 | Persönlich B | 0 | Person 2 |
+| 2 | Persönlich A | 2 | Person 1 |
+| 3 | Haushalt | 0 und 1 | Gemeinschaftskonto |
 
 Die Stufenreihenfolge bestimmt die Verteilung. Jede Kombination aus Budget und Priorität kann pro Monat einmal vorkommen. Maßgeblich sind die von Actual für den Monat berechneten Beträge je Automation, unabhängig vom bereits budgetierten Betrag. Die App berücksichtigt sichtbare Ausgabenkategorien. Obergrenzen wirken innerhalb ihrer Kategorie. Langfristige Ziele und Restverteilungen ohne Priorität werden nicht als eigene Beträge summiert. Für den verbleibenden Überschuss steht die manuelle Reststufe zur Verfügung. Ältere Textvorlagen müssen in Actual in Automationen umgewandelt sein.
 
@@ -73,6 +81,8 @@ Nutze HTTPS und schütze die App mit OIDC oder dem HTTP-Basisschutz. Alle Hausha
 - JSON-Sicherungen enthalten die Zuordnungen und festgeschriebenen Beträge, aber keine Zugangsdaten. Auf einer frischen Installation lassen sich die Budgets mit derselben Sync-ID erneut verbinden.
 
 ### Bestehende Daten
+
+Vorhandene Stufen behalten die anteilige Verteilung. Bisherige Actual-Verknüpfungen werden automatisch dem jeweiligen Einzelziel zugeordnet. Abgeschlossene Monate behalten die festgeschriebenen Beträge.
 
 Die App liest ältere SQLite-Daten und JSON-Sicherungen automatisch ein. Gemeinschaftskosten, persönliche Bedarfe und vorhandene Sparziele werden in dieser Reihenfolge zu Stufen. Das bisherige Taschengeld wird zur Reststufe mit der bisherigen Verteilungsmethode. Bei einem früheren Defizit zeigt die App auch im Archiv die tatsächlich finanzierbaren Beträge und den Fehlbetrag. Beim nächsten Speichern schreibt sie das neue Datenformat (Version 2).
 

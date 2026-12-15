@@ -52,6 +52,33 @@ describe('Ziele nach Priorität', () => {
 		expect(result.communityTotal).toBe(500);
 	});
 
+	it.each([
+		[0, [0, 0, 0, 0]],
+		[12, [4, 0, 4, 4]],
+		[15, [6, 0, 4, 5]],
+		[30, [18, 0, 4, 8]],
+		[32, [20, 0, 4, 8]]
+	] as const)('verteilt %i Cent gleichmäßig bis zum jeweiligen Zielbetrag', (income, expected) => {
+		const statement = example(income);
+		statement.tiers = [
+			{ ...tier('A', goal('person:a', 20), goal('community', 0), goal('community', 4), goal('person:b', 8)), split: 'equal' },
+			tier('B', goal('community', 100))
+		];
+		const result = calculateStatement(statement);
+		expect(result.tiers[0].goalAmounts).toEqual(expected);
+		expect(result.tiers[1].funded).toBe(0);
+		expect(result.distributedTotal).toBe(income);
+		expect(result.personalTotalByPerson).toEqual({ a: expected[0], b: expected[3] });
+	});
+
+	it('wendet die Auswahl nur auf die jeweilige Stufe an', () => {
+		const statement = example(650);
+		statement.tiers[1].split = 'equal';
+		expect(calculateStatement(statement).tiers[1].goalAmounts).toEqual([75, 75]);
+		statement.tiers[1].split = 'proportional';
+		expect(calculateStatement(statement).tiers[1].goalAmounts).toEqual([50, 100]);
+	});
+
 	it('vergibt bei gleichem Rest den letzten Cent in Reihenfolge der Ziele', () => {
 		const statement = example(3);
 		statement.tiers = [tier('A', goal('community', 0), goal('person:b', 2), goal('person:a', 2))];

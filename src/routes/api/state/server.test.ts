@@ -15,7 +15,7 @@ beforeEach(() => {
 	stored = createDefaultState();
 	const statement = stored.statements[0];
 	close = '?close=' + statement.id;
-	statement.tiers[0].actual = {
+	statement.tiers[0].goals[0].actual = {
 		budgetId: 'home', budgetName: 'Haushalt', priorities: [0, 1], fetchedAt: statement.createdAt
 	};
 	vi.mocked(readState).mockImplementation(() => structuredClone(stored));
@@ -55,10 +55,36 @@ it('fetches the closing amount on the server, then protects it from stale autosa
 it('does not close when the server is unreachable or a selected priority disappears', async () => {
 	vi.mocked(loadPreview).mockRejectedValueOnce(new Error('offline'));
 	expect((await put(close)).status).toBe(502);
-	stored.statements[0].tiers[0].actual!.priorities = [7];
+	stored.statements[0].tiers[0].goals[0].actual!.priorities = [7];
 	expect((await put(close)).status).toBe(502);
 	expect(writeState).not.toHaveBeenCalled();
 	expect(stored.statements[0].status).toBe('draft');
+});
+
+it('freezes all goals in a tier together and leaves the draft intact if a later goal fails', async () => {
+	const tier = stored.statements[0].tiers[0];
+	tier.split = 'equal';
+	const first = tier.goals[0];
+	first.actual!.priorities = [0];
+	tier.goals.push({
+		label: 'B', recipient: 'person:person-2', amount: 0,
+		actual: { ...first.actual!, priorities: [5], fetchedAt: null }
+	});
+	const original = structuredClone(stored);
+	expect((await put(close)).status).toBe(502);
+	expect(stored).toEqual(original);
+	expect(writeState).not.toHaveBeenCalled();
+
+	tier.goals[1].actual!.priorities = [1];
+	expect((await put(close)).status).toBe(200);
+	expect(loadPreview).toHaveBeenCalledTimes(2);
+	const frozen = stored.statements[0];
+	expect(frozen.status).toBe('final');
+	expect(frozen.tiers[0].split).toBe('equal');
+	expect(frozen.tiers[0].goals.map((goal) => goal.amount)).toEqual([15000, 5026]);
+	const changed = structuredClone(stored);
+	changed.statements[0].tiers[0].split = 'proportional';
+	expect((await put('', changed)).status).toBe(409);
 });
 
 it('restores a frozen snapshot even when its budget has been disconnected', async () => {

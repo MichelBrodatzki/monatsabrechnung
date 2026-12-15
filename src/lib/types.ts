@@ -20,13 +20,15 @@ export type Goal = {
 	recipient: Recipient;
 	// In cents. Only a single goal in the last tier can take the remainder.
 	amount: number | null;
+	actual?: ActualSource;
 };
 
 export type Tier = {
 	id: string;
 	label: string;
 	goals: Goal[];
-	actual?: ActualSource;
+	// Older tiers use proportional funding when the available income falls short.
+	split?: 'proportional' | 'equal';
 };
 
 export type Statement = {

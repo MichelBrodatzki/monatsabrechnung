@@ -2,25 +2,35 @@ import type { ActualPreview, Statement, Tier } from './types';
 
 export class ActualError extends Error {}
 
+export function hasActualGoals(tier: Tier): boolean {
+	return tier.goals.some((goal) => !!goal.actual);
+}
+
+export function hasPendingGoals(tier: Tier): boolean {
+	return tier.goals.some((goal) => goal.actual?.fetchedAt === null);
+}
+
 export function validActualSources(statement: Statement): boolean {
 	const used = new Set<string>();
-	for (const { actual, goals } of statement.tiers) {
-		if (actual === undefined) continue;
-		if (
-			!actual || goals.length !== 1 || goals[0].amount === null ||
-			typeof actual.budgetId !== 'string' || !actual.budgetId.trim() ||
-			typeof actual.budgetName !== 'string' || !actual.budgetName.trim() ||
-			!Array.isArray(actual.priorities) || !actual.priorities.length
-		) return false;
-		if (actual.fetchedAt === null) {
-			if (statement.status === 'final' || goals[0].amount !== 0) return false;
-		} else if (typeof actual.fetchedAt !== 'string' || !Number.isFinite(Date.parse(actual.fetchedAt))) {
-			return false;
-		}
-		for (const priority of actual.priorities) {
-			const key = JSON.stringify([actual.budgetId, priority]);
-			if (!Number.isSafeInteger(priority) || priority < 0 || used.has(key)) return false;
-			used.add(key);
+	for (const { goals } of statement.tiers) {
+		if (goals.every((goal) => goal.actual === undefined)) continue;
+		for (const { actual, amount } of goals) {
+			if (
+				!actual || amount === null ||
+				typeof actual.budgetId !== 'string' || !actual.budgetId.trim() ||
+				typeof actual.budgetName !== 'string' || !actual.budgetName.trim() ||
+				!Array.isArray(actual.priorities) || !actual.priorities.length
+			) return false;
+			if (actual.fetchedAt === null) {
+				if (statement.status === 'final' || amount !== 0) return false;
+			} else if (typeof actual.fetchedAt !== 'string' || !Number.isFinite(Date.parse(actual.fetchedAt))) {
+				return false;
+			}
+			for (const priority of actual.priorities) {
+				const key = JSON.stringify([actual.budgetId, priority]);
+				if (!Number.isSafeInteger(priority) || priority < 0 || used.has(key)) return false;
+				used.add(key);
+			}
 		}
 	}
 	return true;
@@ -39,7 +49,27 @@ export function selectedAmount(preview: ActualPreview, priorities: number[]): nu
 	return total;
 }
 
+export function actualTarget(preview: ActualPreview, priorities: number[]) {
+	return {
+		amount: selectedAmount(preview, priorities),
+		actual: {
+			budgetId: preview.budget.id,
+			budgetName: preview.budget.name,
+			priorities,
+			fetchedAt: preview.fetchedAt
+		}
+	};
+}
+
 type PreviewLoader = (budgetId: string, month: string) => Promise<ActualPreview>;
+
+export async function checkedPreview(load: PreviewLoader, budgetId: string, month: string) {
+	const preview = await load(budgetId, month);
+	if (preview.budget.id !== budgetId || preview.month !== month) {
+		throw new ActualError('Die Antwort von Actual passt nicht zur Abrechnung.');
+	}
+	return preview;
+}
 
 // Resolve the entire statement from one projection per distinct budget. Never
 // partially update a month when an individual connection or priority fails.
@@ -47,22 +77,17 @@ export async function refreshActualTiers(statement: Statement, load: PreviewLoad
 	if (statement.status === 'final') return statement.tiers;
 	const { tiers, month } = statement;
 	const previews = new Map<string, ActualPreview>();
-	for (const { actual } of tiers) {
+	for (const { actual } of tiers.flatMap((tier) => tier.goals)) {
 		if (!actual || previews.has(actual.budgetId)) continue;
-		const preview = await load(actual.budgetId, month);
-		if (preview.budget.id !== actual.budgetId || preview.month !== month) {
-			throw new ActualError('Die Antwort von Actual passt nicht zur Abrechnung.');
-		}
-		previews.set(actual.budgetId, preview);
+		previews.set(actual.budgetId, await checkedPreview(load, actual.budgetId, month));
 	}
 	return tiers.map((tier) => {
-		if (!tier.actual) return tier;
-		const preview = previews.get(tier.actual.budgetId)!;
-		const amount = selectedAmount(preview, tier.actual.priorities);
-		return {
-			...tier,
-			goals: [{ ...tier.goals[0], amount }],
-			actual: { ...tier.actual, budgetName: preview.budget.name, fetchedAt: preview.fetchedAt }
-		};
+		if (!hasActualGoals(tier)) return tier;
+		const goals = tier.goals.map((goal) => {
+			if (!goal.actual) return goal;
+			const preview = previews.get(goal.actual.budgetId)!;
+			return { ...goal, ...actualTarget(preview, goal.actual.priorities) };
+		});
+		return { ...tier, goals };
 	});
 }

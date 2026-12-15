@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { hasPendingGoals } from './actual';
 	import { formatMoney } from './money';
 	import { isRemainder, moveTier, saveTier } from './tiers';
 	import TierEditor from './TierEditor.svelte';
@@ -15,7 +16,7 @@
 	} = $props();
 
 	let tiers = $derived(statement.tiers);
-	let pending = $derived(tiers.some((tier) => tier.actual?.fetchedAt === null));
+	let pending = $derived(tiers.some(hasPendingGoals));
 	let locked = $derived(statement.status === 'final');
 
 	function recipientName(recipient: Recipient) {
@@ -49,14 +50,15 @@
 		<span>{tiers.length} {tiers.length === 1 ? 'Stufe' : 'Stufen'}</span>
 	</div>
 	<p class="instructions">
-		Das Einkommen fließt von oben nach unten. Reicht es in einer Stufe nicht aus, wird der Rest anteilig auf ihre Ziele verteilt.
+		Das Einkommen fließt von oben nach unten. Bei mehreren Zielen kannst du je Stufe wählen, wie ein knapper Betrag verteilt wird.
 	</p>
 	<div class="ledger">
 		{#each tiers as tier, index (tier.id)}
 			{@const allocation = allocations[index]}
 			{@const target = allocation.target}
 			{@const incomplete = !pending && target !== null && allocation.funded < target}
-			{@const amount = pending ? (tier.actual ? null : target) : allocation.funded}
+			{@const awaitingAmount = hasPendingGoals(tier)}
+			{@const amount = pending ? (awaitingAmount ? null : target) : allocation.funded}
 			{@const key = 'tier-' + tier.id}
 			{@const editing = !locked && editingKey === key}
 			<div class="tier" class:editing class:incomplete class:empty={incomplete && !allocation.funded}>
@@ -77,7 +79,7 @@
 						<span class="line caption">
 							<span>
 								{#if tier.goals.length > 1}
-									{tier.goals.length} Ziele
+									{tier.goals.length} Ziele · {tier.split === 'equal' ? 'Gleiche Beträge' : 'Anteilig'} bei Engpass
 								{:else}
 									{goalCaption(tier.goals[0])}
 								{/if}
@@ -85,35 +87,35 @@
 							{#if target === null}
 								<span class="state">Restbetrag</span>
 							{:else if pending}
-								<span class="state">{tier.actual ? 'Ausstehend' : 'Zielbetrag'}</span>
+								<span class="state">{awaitingAmount ? 'Ausstehend' : 'Zielbetrag'}</span>
 							{:else if incomplete}
 								<span class="state">von {formatMoney(target)}</span>
 							{:else}
 								<span class="state">{target === 0 ? 'Kein Betrag' : 'Gedeckt'}</span>
 							{/if}
 						</span>
-						{#if tier.actual}
-							<span class="line goal">
-								<span>Actual · {tier.actual.budgetName} · {tier.actual.priorities.length === 1 ? 'Priorität' : 'Prioritäten'} {tier.actual.priorities.join(', ')}</span>
-								{#if locked}<span>Festgeschrieben</span>{/if}
-							</span>
-						{/if}
 						{#if !pending && target !== null && target > 0}
 							<span class="track" aria-hidden="true">
 								<span style:width={`${100 * allocation.funded / target}%`}></span>
 							</span>
 						{/if}
-						{#if tier.goals.length > 1}
-							{#each tier.goals as goal, i}
+						{#each tier.goals as goal, i}
+							{#if tier.goals.length > 1}
 								<span class="line goal">
 									<span>{goalCaption(goal)}</span>
 									<span class="amount">
-										{formatMoney(pending ? goal.amount ?? 0 : allocation.goalAmounts[i])}
+										{goal.actual?.fetchedAt === null ? '–' : formatMoney(pending ? goal.amount ?? 0 : allocation.goalAmounts[i])}
 										{#if !pending && goal.amount !== allocation.goalAmounts[i]} von {formatMoney(goal.amount ?? 0)}{/if}
 									</span>
 								</span>
-							{/each}
-						{/if}
+							{/if}
+							{#if goal.actual}
+								<span class="line goal source">
+									<span>Actual · {goal.actual.budgetName} · {goal.actual.priorities.length === 1 ? 'Priorität' : 'Prioritäten'} {goal.actual.priorities.join(', ')}</span>
+									{#if locked}<span>Festgeschrieben</span>{/if}
+								</span>
+							{/if}
+						{/each}
 					</span>
 					{#if !locked}
 						<svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -243,6 +245,10 @@
 	}
 	.goal .amount {
 		color: var(--ink);
+	}
+	.source {
+		margin-top: -2px;
+		font-size: 11px;
 	}
 	.state {
 		color: var(--status);

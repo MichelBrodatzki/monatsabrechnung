@@ -90,6 +90,12 @@ describe('Haushaltsdaten', () => {
 		tiers.at(-1)!.goals.push(goal);
 		expect(() => parseHouseholdState(state)).toThrow();
 	});
+
+	it('weist unbekannte Verteilungsarten zurück', () => {
+		const state = createDefaultState();
+		Object.assign(state.statements[0].tiers[1], { split: 'unknown' });
+		expect(() => parseHouseholdState(state)).toThrow();
+	});
 });
 
 it('liest Centbeträge mit Komma oder Dezimalpunkt ohne Rundungsfehler', () => {

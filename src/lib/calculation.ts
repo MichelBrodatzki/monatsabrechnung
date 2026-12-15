@@ -15,9 +15,12 @@ export function calculateStatement(statement: Statement): CalculationResult {
 		const amounts = tier.goals.map((goal) => goal.amount ?? available);
 		const target = isRemainder(tier) ? null : sum(amounts);
 		const funded = Math.min(available, target ?? available);
-		const goalAmounts = target !== null && funded < target
-			? proportionalShares(amounts, target, funded)
-			: amounts;
+		let goalAmounts = amounts;
+		if (target !== null && funded < target) {
+			goalAmounts = tier.split === 'equal'
+				? equalShares(amounts, funded)
+				: proportionalShares(amounts, target, funded);
+		}
 		fixedTargetTotal += target ?? 0;
 		available -= funded;
 
@@ -52,6 +55,25 @@ export function calculateStatement(statement: Statement): CalculationResult {
 		communityTotal,
 		roundingToCommunity
 	};
+}
+
+// Fill small goals first, then split between the remaining goals in input order.
+// Only called for a shortfall, so at least one goal stays below its target.
+function equalShares(amounts: number[], funded: number): number[] {
+	let count = amounts.length;
+	for (const target of [...amounts].sort((a, b) => a - b)) {
+		if (target > Math.floor(funded / count)) break;
+		funded -= target;
+		count--;
+	}
+	const share = Math.floor(funded / count);
+	let extraCents = funded % count;
+	return amounts.map((target) => {
+		if (target <= share) return target;
+		if (!extraCents) return share;
+		extraCents--;
+		return share + 1;
+	});
 }
 
 // Largest remainder method. Integer products keep fractional cents exact even for

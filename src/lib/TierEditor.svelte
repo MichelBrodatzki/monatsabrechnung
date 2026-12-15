@@ -1,9 +1,12 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import ActualGoal from './ActualGoal.svelte';
+	import { SvelteMap } from 'svelte/reactivity';
+	import ActualPriorities from './ActualPriorities.svelte';
+	import { actualTarget, checkedPreview, hasActualGoals } from './actual';
+	import { actualRequest, previewBudget } from './actual-client';
 	import { formatMoneyInput, parseMoney } from './money';
 	import { isRemainder, personRecipient } from './tiers';
-	import type { Goal, Statement, Tier } from './types';
+	import type { ActualPreview, ActualSettings, Goal, Statement, Tier } from './types';
 
 	let {
 		statement, tier, onSave, onCancel, onDelete
@@ -15,18 +18,20 @@
 		onDelete?: () => void;
 	} = $props();
 
-	function draftGoal(goal?: Goal): Omit<Goal, 'amount'> & { amount: string } {
+	function draftGoal(goal?: Goal) {
 		return {
 			label: goal?.label ?? '',
 			recipient: goal?.recipient ?? 'community',
-			amount: goal?.amount == null ? '' : formatMoneyInput(goal.amount)
+			amount: goal?.amount == null ? '' : formatMoneyInput(goal.amount),
+			budgetId: goal?.actual?.budgetId ?? '',
+			priorities: [...(goal?.actual?.priorities ?? [])]
 		};
 	}
 
-	let useActual = $state(untrack(() => !!tier?.actual));
-	let actualEditor = $state<ActualGoal>();
+	let useActual = $state(untrack(() => tier ? hasActualGoals(tier) : false));
 	let label = $state(untrack(() => tier?.label ?? ''));
 	let remainder = $state(untrack(() => tier ? isRemainder(tier) : false));
+	let split = $state(untrack(() => tier?.split ?? 'proportional'));
 	let goals = $state(untrack(() => tier?.goals.map(draftGoal) ?? [draftGoal()]));
 	let error = $state('');
 	let otherRemainder = $derived(statement.tiers.find((t) => t.id !== tier?.id && isRemainder(t)));
@@ -34,32 +39,94 @@
 
 	onMount(() => editor.scrollIntoView({ block: 'nearest' }));
 
+	let settings = $state<ActualSettings>();
+	let settingsError = $state('');
+	// All goals using the same budget share one in-flight request and snapshot.
+	const previews = new SvelteMap<string, ActualPreview | string | undefined>();
+
+	$effect(() => {
+		if (!useActual) return;
+		if (!settings) {
+			void loadSettings();
+			return;
+		}
+		for (const goal of goals) {
+			if (!goal.budgetId && settings.budgets.length === 1) goal.budgetId = settings.budgets[0].id;
+			if (goal.budgetId && !previews.has(goal.budgetId)) void project(goal.budgetId);
+		}
+	});
+
+	async function loadSettings() {
+		settingsError = '';
+		try {
+			settings = await actualRequest();
+		} catch (e) {
+			settingsError = e instanceof Error ? e.message : 'Budgets konnten nicht geladen werden.';
+		}
+	}
+
+	async function project(id: string) {
+		previews.set(id, undefined);
+		try {
+			previews.set(id, await checkedPreview(previewBudget, id, statement.month));
+		} catch (e) {
+			previews.set(id, e instanceof Error ? e.message : 'Abruf fehlgeschlagen.');
+		}
+	}
+
+	function assignedTo(index: number, priority: number) {
+		const { budgetId } = goals[index];
+		const sibling = goals.findIndex((goal, i) =>
+			i !== index && goal.budgetId === budgetId && goal.priorities.includes(priority)
+		);
+		if (sibling !== -1) return `Ziel ${sibling + 1}`;
+		const other = statement.tiers.find((entry) => entry.id !== tier?.id && entry.goals.some(
+			({ actual }) => actual?.budgetId === budgetId && actual.priorities.includes(priority)
+		));
+		return other ? `„${other.label}“` : undefined;
+	}
+
+	function setRemainder(enabled: boolean) {
+		remainder = enabled;
+		if (!enabled && goals[0].recipient === 'equalize') goals[0].recipient = 'equal';
+	}
+
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!label.trim()) {
 			error = 'Bitte einen Namen für die Stufe eingeben.';
 			return;
 		}
-		const id = tier?.id ?? crypto.randomUUID();
-		if (useActual) {
-			const selection = actualEditor?.selection();
-			if (selection) onSave({ id, label: label.trim(), ...selection });
-			return;
-		}
 		const targets: Goal[] = [];
-		for (const goal of goals) {
-			const amount = remainder ? null : parseMoney(goal.amount);
-			if (!remainder && amount === null) {
-				error = 'Bitte für jedes Ziel einen gültigen Betrag eingeben.';
-				return;
+		for (const [index, goal] of goals.entries()) {
+			const details = { label: goal.label.trim(), recipient: goal.recipient };
+			if (useActual) {
+				const preview = previews.get(goal.budgetId);
+				const priorities = goal.priorities;
+				if (typeof preview !== 'object' || !priorities.length || priorities.some((p) =>
+					assignedTo(index, p) || !preview.priorities.some((row) => row.priority === p)
+				)) {
+					error = `Bitte für Ziel ${index + 1} ein Budget und verfügbare Prioritäten auswählen.`;
+					return;
+				}
+				targets.push({ ...details, ...actualTarget(preview, [...priorities].sort((a, b) => a - b)) });
+			} else {
+				const amount = remainder ? null : parseMoney(goal.amount);
+				if (!remainder && amount === null) {
+					error = 'Bitte für jedes Ziel einen gültigen Betrag eingeben.';
+					return;
+				}
+				targets.push({ ...details, amount });
 			}
-			targets.push({ label: goal.label.trim(), recipient: goal.recipient, amount });
 		}
-		onSave({ id, label: label.trim(), goals: targets });
+		onSave({
+			id: tier?.id ?? crypto.randomUUID(), label: label.trim(), goals: targets,
+			...(targets.length > 1 && { split })
+		});
 	}
 </script>
 
-<form class="row-editor tier-editor" bind:this={editor} onsubmit={submit}>
+<form class="row-editor tier-editor" bind:this={editor} onsubmit={submit} onchange={() => error = ''}>
 	<p class="editor-title">{tier ? 'Stufe bearbeiten' : 'Neue Stufe'}</p>
 	<div class="editor-fields">
 		<label>
@@ -68,19 +135,24 @@
 		</label>
 		<label>
 			<span>Quelle des Zielbetrags</span>
-			<select bind:value={useActual}>
+			<select bind:value={useActual} onchange={() => setRemainder(false)}>
 				<option value={false}>Manuelle Eingabe</option>
 				<option value={true}>Actual Budget</option>
 			</select>
 		</label>
 	</div>
-	{#if useActual}
-		<ActualGoal {statement} {tier} bind:this={actualEditor} />
+	{#if useActual && settingsError}
+		<p class="form-error" role="alert">{settingsError}</p>
+		<button type="button" class="button secondary" onclick={loadSettings}>Erneut versuchen</button>
+	{:else if useActual && !settings}
+		<p role="status">Budgets werden geladen …</p>
+	{:else if useActual && !settings?.budgets.length}
+		<p>Verbinde zuerst ein Budget unter <a href="/?ansicht=einstellungen#actual">Einstellungen → Actual Budget</a>.</p>
 	{:else}
 		{#each goals as goal, index (goal)}
-			<div class="editor-fields goal-fields" class:remainder>
+			<div class="editor-fields goal-fields" class:remainder class:actual={useActual}>
 				<label>
-					<span>Ziel (optional)</span>
+					<span>Ziel {goals.length > 1 ? index + 1 : ''} (optional)</span>
 					<input bind:value={goal.label} placeholder="z. B. Miete" />
 				</label>
 				<label>
@@ -96,7 +168,17 @@
 						{/if}
 					</select>
 				</label>
-				{#if !remainder}
+				{#if useActual && settings}
+					<label>
+						<span>Actual-Budget</span>
+						<select bind:value={goal.budgetId} onchange={() => goal.priorities = []}>
+							<option value="" disabled>Budget auswählen</option>
+							{#each settings.budgets as budget}
+								<option value={budget.id}>{budget.name}</option>
+							{/each}
+						</select>
+					</label>
+				{:else if !remainder}
 					<label>
 						<span>Betrag (€)</span>
 						<input class="money-input" bind:value={goal.amount} required inputmode="decimal" placeholder="0,00" />
@@ -106,10 +188,18 @@
 					<button
 						type="button" class="text-danger" title="Ziel entfernen"
 						aria-label={`Ziel ${index + 1} entfernen`}
-						onclick={() => goals.splice(index, 1)}
+						onclick={() => { goals.splice(index, 1); error = ''; }}
 					>×</button>
 				{/if}
 			</div>
+			{#if useActual && goal.budgetId}
+				<ActualPriorities
+					preview={previews.get(goal.budgetId)}
+					bind:selected={goal.priorities}
+					assignedTo={(priority) => assignedTo(index, priority)}
+					onRetry={() => project(goal.budgetId)}
+				/>
+			{/if}
 		{/each}
 		{#if !remainder}
 			<button type="button" class="add-goal" onclick={() => goals.push(draftGoal())}>
@@ -117,23 +207,30 @@
 			</button>
 		{/if}
 		{#if goals.length > 1}
-			<p>Bei zu wenig Einkommen erhält jedes Ziel denselben Anteil seines Zielbetrags.</p>
-		{:else if !otherRemainder}
+			<div class="editor-fields split-choice">
+				<label>
+					<span>Bei zu wenig Einkommen</span>
+					<select bind:value={split}>
+						<option value="proportional">Anteilig nach Zielbetrag</option>
+						<option value="equal">Gleiche Beträge</option>
+					</select>
+				</label>
+				{#if split === 'equal'}
+					<p>Alle Ziele erhalten gleich viel. Ist ein Ziel gedeckt, teilen sich die übrigen den Rest.</p>
+				{:else}
+					<p>Jedes Ziel erhält denselben Prozentsatz seines Zielbetrags.</p>
+				{/if}
+			</div>
+		{:else if !useActual && !otherRemainder}
 			<label class="remainder-choice">
-				<input
-					type="checkbox" checked={remainder}
-					onchange={(event) => {
-						remainder = event.currentTarget.checked;
-						if (!remainder && goals[0].recipient === 'equalize') goals[0].recipient = 'equal';
-					}}
-				/>
+				<input type="checkbox" checked={remainder} onchange={(event) => setRemainder(event.currentTarget.checked)} />
 				Als letzte Stufe den gesamten Restbetrag verwenden
 			</label>
-		{:else}
+		{:else if !useActual && otherRemainder}
 			<p>Der Rest geht an „{otherRemainder.label}“. Diese Stufe steht davor.</p>
 		{/if}
 		{#if goals.some((goal) => goal.recipient === 'equal')}
-			<p>Der Gesamtbetrag wird gleichmäßig auf alle Personen verteilt.</p>
+			<p>Bei „Gleich aufteilen“ wird der Betrag des jeweiligen Ziels gleichmäßig auf alle Personen verteilt.</p>
 		{:else if goals.some((goal) => goal.recipient === 'equalize')}
 			<p>Wer bisher weniger erhält, bekommt zuerst den Ausgleich. Danach wird der Rest gleich verteilt.</p>
 		{/if}
@@ -173,14 +270,27 @@
 		color: var(--ink);
 	}
 
+	a { color: var(--accent-dark); font-weight: 650; }
+
+	.split-choice {
+		align-items: center;
+		padding-top: 12px;
+		border-top: 1px solid var(--line-strong);
+	}
+
 	.goal-fields {
-		grid-template-columns: minmax(0, 1fr) minmax(158px, 1.25fr) minmax(88px, .7fr);
+		--target-width: minmax(88px, .7fr);
+		grid-template-columns: minmax(0, 1fr) minmax(158px, 1.25fr) var(--target-width);
 		align-items: end;
 		gap: 7px;
 	}
 
+	.goal-fields.actual {
+		--target-width: minmax(105px, 1.25fr);
+	}
+
 	.goal-fields:has(button) {
-		grid-template-columns: minmax(0, 1fr) minmax(158px, 1.25fr) minmax(88px, .7fr) auto;
+		grid-template-columns: minmax(0, 1fr) minmax(158px, 1.25fr) var(--target-width) auto;
 	}
 
 	.goal-fields.remainder {

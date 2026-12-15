@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { json } from '@sveltejs/kit';
-import { refreshActualTiers } from '$lib/actual';
+import { hasActualGoals, refreshActualTiers } from '$lib/actual';
 import { parseHouseholdState } from '$lib/household';
 import { actualMessage, loadPreview } from '$lib/server/actual';
 import { readState, writeState } from '$lib/server/database';
@@ -41,7 +41,7 @@ export const PUT: RequestHandler = async ({ request, url }) => {
 		if (close || reopen) {
 			const statement = state.statements.find((entry) => entry.id === (close || reopen));
 			if (!statement || statement.status !== (close ? 'draft' : 'final')) return conflict();
-			if (close && statement.tiers.some((tier) => tier.actual)) {
+			if (close && statement.tiers.some(hasActualGoals)) {
 				try {
 					statement.tiers = await refreshActualTiers(statement, loadPreview);
 				} catch (error) {

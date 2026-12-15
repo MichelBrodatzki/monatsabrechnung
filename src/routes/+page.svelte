@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ActualSettings from '$lib/ActualSettings.svelte';
-	import { refreshActualTiers } from '$lib/actual';
+	import { hasActualGoals, hasPendingGoals, refreshActualTiers } from '$lib/actual';
 	import { previewBudget } from '$lib/actual-client';
 	import LedgerRow from '$lib/LedgerRow.svelte';
 	import { calculateStatement } from '$lib/calculation';
@@ -58,8 +58,8 @@
 	let locked = $derived(activeStatement?.status === 'final');
 	let billingHref = $derived(activeStatement ? statementHref(activeStatement) : '/');
 
-	let linked = $derived(activeStatement?.tiers.filter((tier) => tier.actual) ?? []);
-	let pending = $derived(linked.some((tier) => !tier.actual?.fetchedAt));
+	let linked = $derived(activeStatement?.tiers.some(hasActualGoals));
+	let pending = $derived(activeStatement?.tiers.some(hasPendingGoals));
 
 	$effect(() => {
 		const statement = activeStatement;
@@ -68,7 +68,7 @@
 			refreshNumber++;
 			actualError = '';
 			refreshing = false;
-			if (isDraft && statement.tiers.some((tier) => tier.actual)) void refreshDraft();
+			if (isDraft && linked) void refreshDraft();
 		});
 	});
 
@@ -84,11 +84,11 @@
 			if (number !== refreshNumber || activeStatement !== statement || locked) return;
 			// A tier may have been changed or reordered during the download.
 			if (original !== statement.tiers) return void refreshDraft();
-			const changed = tiers.some((tier, i) => tier.actual && (
-				!original[i].actual?.fetchedAt ||
-				original[i].goals[0].amount !== tier.goals[0].amount ||
-				original[i].actual?.budgetName !== tier.actual.budgetName
-			));
+			const changed = tiers.some((tier, i) => tier.goals.some((goal, j) => {
+				const previous = original[i].goals[j];
+				return goal.actual && (!previous.actual?.fetchedAt ||
+					previous.amount !== goal.amount || previous.actual.budgetName !== goal.actual.budgetName);
+			}));
 			if (changed) {
 				statement.tiers = tiers;
 				touchStatement();
@@ -502,7 +502,7 @@
 				</label>
 			</header>
 
-			{#if linked.length && !locked}
+			{#if linked && !locked}
 				<div class="actual-refresh">
 					<div role="status">
 						<strong>Actual Budget</strong>
@@ -762,7 +762,7 @@
 					<a class="archive-row" href={statementHref(statement)} onclick={prepareNavigation}>
 						<strong>{monthLabel(statement.month)}</strong>
 						<span>{formatMoney(archiveResult.totalIncome)}</span>
-						<span>{statement.tiers.some((tier) => tier.actual?.fetchedAt === null) ? '–' : formatMoney(archiveResult.communityTotal)}</span>
+						<span>{statement.tiers.some(hasPendingGoals) ? '–' : formatMoney(archiveResult.communityTotal)}</span>
 						<span>{statement.status === 'final' ? 'Abgeschlossen' : 'Entwurf'}</span>
 					</a>
 				{/each}
